@@ -10,14 +10,7 @@ interface ModalProps {
   children: React.ReactNode;
 }
 
-export function Modal({
-  isOpen,
-  onClose,
-  title,
-  subtitle,
-  role = 'dialog',
-  children,
-}: ModalProps) {
+export function Modal({ isOpen, onClose, title, subtitle, role = 'dialog', children }: ModalProps) {
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {

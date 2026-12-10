@@ -1,25 +1,12 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import {
-  ArrowRight,
-  Calendar,
-  Check,
-  CheckCircle2,
-  Copy,
-  MapPin,
-  Ticket,
-} from 'lucide-react';
+import { ArrowRight, Calendar, Check, CheckCircle2, Copy, MapPin, Ticket } from 'lucide-react';
 import { fetchBookingById } from '../services/bookingsApi';
 import { EventImage } from '../components/EventImage';
 import { BookingStatusBadge } from '../components/BookingStatusBadge';
 import { ErrorState } from '../components/ErrorState';
-import {
-  CATEGORY_LABELS,
-  formatEventDate,
-  formatInrFromPaise,
-  isPastDate,
-} from '../utils/format';
+import { CATEGORY_LABELS, formatEventDate, formatInrFromPaise, isPastDate } from '../utils/format';
 
 export function BookingConfirmationPage() {
   const { bookingId } = useParams<{ bookingId: string }>();

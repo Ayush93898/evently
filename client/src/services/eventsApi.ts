@@ -1,9 +1,4 @@
-import {
-  AdminDashboardSummary,
-  EventCategory,
-  EventItem,
-  PaginationMeta,
-} from '../types/api';
+import { AdminDashboardSummary, EventCategory, EventItem, PaginationMeta } from '../types/api';
 import { apiRequest } from './apiClient';
 
 export interface EventQueryParams {

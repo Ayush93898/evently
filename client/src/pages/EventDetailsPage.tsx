@@ -22,12 +22,7 @@ import { ApiClientError } from '../services/apiClient';
 import { useAuth } from '../features/auth/AuthContext';
 import { EventImage } from '../components/EventImage';
 import { ErrorState } from '../components/ErrorState';
-import {
-  CATEGORY_LABELS,
-  formatEventDate,
-  formatInrFromPaise,
-  isPastDate,
-} from '../utils/format';
+import { CATEGORY_LABELS, formatEventDate, formatInrFromPaise, isPastDate } from '../utils/format';
 
 export function EventDetailsPage() {
   const { id } = useParams<{ id: string }>();

@@ -30,11 +30,7 @@ export async function registerHandler(
   }
 }
 
-export async function loginHandler(
-  req: Request,
-  res: Response,
-  next: NextFunction,
-): Promise<void> {
+export async function loginHandler(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const parsed = loginSchema.parse(req.body);
     const { user, token } = await loginUser(parsed);

@@ -151,7 +151,11 @@ export function AuthPage() {
         )}
 
         {mode === 'login' ? (
-          <form onSubmit={loginForm.handleSubmit(onLoginSubmit)} className="flex flex-col gap-5" noValidate>
+          <form
+            onSubmit={loginForm.handleSubmit(onLoginSubmit)}
+            className="flex flex-col gap-5"
+            noValidate
+          >
             <div>
               <h1 className="font-headline text-headline-md text-on-surface">Welcome back</h1>
               <p className="font-body text-body-sm text-on-surface-variant mt-1">
@@ -214,9 +218,15 @@ export function AuthPage() {
             </button>
           </form>
         ) : (
-          <form onSubmit={signupForm.handleSubmit(onSignupSubmit)} className="flex flex-col gap-4" noValidate>
+          <form
+            onSubmit={signupForm.handleSubmit(onSignupSubmit)}
+            className="flex flex-col gap-4"
+            noValidate
+          >
             <div>
-              <h1 className="font-headline text-headline-md text-on-surface">Create your account</h1>
+              <h1 className="font-headline text-headline-md text-on-surface">
+                Create your account
+              </h1>
               <p className="font-body text-body-sm text-on-surface-variant mt-1">
                 Join EVENTLY to reserve seats across India.
               </p>

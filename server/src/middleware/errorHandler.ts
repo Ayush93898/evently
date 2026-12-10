@@ -42,12 +42,7 @@ export function errorHandler(
   const mongoErr = err as MongoDuplicateError;
   if (mongoErr && typeof mongoErr === 'object' && mongoErr.code === 11000) {
     const field = Object.keys(mongoErr.keyPattern || {})[0] || 'resource';
-    return sendError(
-      res,
-      409,
-      'DUPLICATE_RESOURCE',
-      `A record with this ${field} already exists.`,
-    );
+    return sendError(res, 409, 'DUPLICATE_RESOURCE', `A record with this ${field} already exists.`);
   }
 
   const requestId = req.requestId || 'unknown';

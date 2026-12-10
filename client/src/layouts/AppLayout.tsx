@@ -117,7 +117,9 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
                 {profileMenuOpen && (
                   <div className="absolute right-0 mt-2 w-52 rounded-md bg-surface-container-high border border-outline-variant py-1.5 z-50">
                     <div className="px-4 py-2 border-b border-outline-variant">
-                      <p className="font-body text-label-md text-on-surface truncate">{user!.name}</p>
+                      <p className="font-body text-label-md text-on-surface truncate">
+                        {user!.name}
+                      </p>
                       <p className="font-body text-body-sm text-on-surface-variant truncate">
                         {user!.email}
                       </p>
@@ -289,7 +291,10 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
             </p>
           </div>
           <nav aria-label="Footer" className="flex flex-wrap items-center gap-6">
-            <Link to="/" className="font-body text-body-sm text-on-surface-variant hover:text-on-surface">
+            <Link
+              to="/"
+              className="font-body text-body-sm text-on-surface-variant hover:text-on-surface"
+            >
               Explore
             </Link>
             <Link

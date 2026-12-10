@@ -16,17 +16,17 @@ export function SearchPage() {
 
   const q = searchParams.get('q') || '';
   const rawCategory = searchParams.get('category') || '';
-  const category = (['concert', 'sports', 'theatre', 'conference'].includes(rawCategory)
-    ? rawCategory
-    : '') as EventCategory | '';
+  const category = (
+    ['concert', 'sports', 'theatre', 'conference'].includes(rawCategory) ? rawCategory : ''
+  ) as EventCategory | '';
   const city = searchParams.get('city') || '';
   const venue = searchParams.get('venue') || '';
   const dateFrom = searchParams.get('dateFrom') || '';
   const dateTo = searchParams.get('dateTo') || '';
   const rawSort = searchParams.get('sort') || 'date_asc';
-  const sort = (['date_asc', 'price_asc', 'price_desc'].includes(rawSort)
-    ? rawSort
-    : 'date_asc') as NonNullable<EventQueryParams['sort']>;
+  const sort = (
+    ['date_asc', 'price_asc', 'price_desc'].includes(rawSort) ? rawSort : 'date_asc'
+  ) as NonNullable<EventQueryParams['sort']>;
   const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
 
   const queryParams: EventQueryParams = {

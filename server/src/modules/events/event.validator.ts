@@ -31,7 +31,10 @@ export const createEventSchema = z.object({
     .transform((v) => new Date(v))
     .refine((d) => d.getTime() > Date.now(), 'Event date must be in the future.'),
   ticketPricePaise: z.number().int('ticketPricePaise must be an integer.').min(0),
-  totalSeats: z.number().int('totalSeats must be an integer.').min(1, 'Total seats must be at least 1.'),
+  totalSeats: z
+    .number()
+    .int('totalSeats must be an integer.')
+    .min(1, 'Total seats must be at least 1.'),
   imageUrl: httpUrlSchema.optional().or(z.literal('')),
 });
 

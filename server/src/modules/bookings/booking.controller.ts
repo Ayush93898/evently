@@ -41,11 +41,7 @@ export async function getBookingHandler(
   next: NextFunction,
 ): Promise<void> {
   try {
-    const booking = await getBookingByIdForUser(
-      req.params.bookingId,
-      req.user!.id,
-      req.user!.role,
-    );
+    const booking = await getBookingByIdForUser(req.params.bookingId, req.user!.id, req.user!.role);
     sendSuccess(res, { booking }, 200);
   } catch (err) {
     next(err);

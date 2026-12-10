@@ -178,7 +178,10 @@ export async function updateEvent(
   return serializeEvent(event);
 }
 
-export async function addSeatsToEvent(eventId: string, seatsToAdd: number): Promise<SerializedEvent> {
+export async function addSeatsToEvent(
+  eventId: string,
+  seatsToAdd: number,
+): Promise<SerializedEvent> {
   ensureValidObjectId(eventId);
 
   const updated = await EventModel.findOneAndUpdate(
@@ -247,11 +250,7 @@ export async function getAdminDashboardSummary(): Promise<AdminDashboardSummary>
           },
           activeUpcomingEvents: {
             $sum: {
-              $cond: [
-                { $and: [{ $eq: ['$deletedAt', null] }, { $gt: ['$date', now] }] },
-                1,
-                0,
-              ],
+              $cond: [{ $and: [{ $eq: ['$deletedAt', null] }, { $gt: ['$date', now] }] }, 1, 0],
             },
           },
           totalSeats: {

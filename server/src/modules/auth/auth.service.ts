@@ -21,7 +21,11 @@ export function signAuthToken(userId: string, role: UserRole): string {
 export function verifyAuthToken(token: string): AuthTokenPayload {
   const secret = process.env.JWT_SECRET || env.JWT_SECRET;
   const decoded = jwt.verify(token, secret) as jwt.JwtPayload;
-  if (!decoded || typeof decoded.sub !== 'string' || (decoded.role !== 'user' && decoded.role !== 'admin')) {
+  if (
+    !decoded ||
+    typeof decoded.sub !== 'string' ||
+    (decoded.role !== 'user' && decoded.role !== 'admin')
+  ) {
     throw new UnauthorizedError('Invalid authentication token.', 'INVALID_TOKEN');
   }
   return { sub: decoded.sub, role: decoded.role };

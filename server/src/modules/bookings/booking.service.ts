@@ -1,11 +1,6 @@
 import crypto from 'crypto';
 import mongoose from 'mongoose';
-import {
-  BadRequestError,
-  ConflictError,
-  ForbiddenError,
-  NotFoundError,
-} from '../../utils/errors';
+import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../../utils/errors';
 import { EventModel, IEvent, SerializedEvent, serializeEvent } from '../events/event.model';
 import { BookingModel, BookingStatus, IBooking } from './booking.model';
 
@@ -61,7 +56,9 @@ function isTransientMongoError(err: unknown): boolean {
   );
 }
 
-async function runInTransaction<T>(fn: (session: mongoose.ClientSession) => Promise<T>): Promise<T> {
+async function runInTransaction<T>(
+  fn: (session: mongoose.ClientSession) => Promise<T>,
+): Promise<T> {
   const maxRetries = 5;
   let lastError: unknown;
 
@@ -119,7 +116,10 @@ export async function createBooking(
         throw new NotFoundError('Event not found.', 'EVENT_NOT_FOUND');
       }
       if (existing.deletedAt !== null) {
-        throw new ConflictError('This event has been archived and is no longer bookable.', 'EVENT_ARCHIVED');
+        throw new ConflictError(
+          'This event has been archived and is no longer bookable.',
+          'EVENT_ARCHIVED',
+        );
       }
       if (existing.date.getTime() <= now.getTime()) {
         throw new ConflictError(
@@ -211,11 +211,17 @@ export async function cancelBooking(bookingId: string, userId: string): Promise<
     }
 
     if (existing.userId.toString() !== userId) {
-      throw new ForbiddenError('Only the booking owner can cancel this booking.', 'BOOKING_FORBIDDEN');
+      throw new ForbiddenError(
+        'Only the booking owner can cancel this booking.',
+        'BOOKING_FORBIDDEN',
+      );
     }
 
     if (existing.status === 'cancelled') {
-      throw new ConflictError('This booking has already been cancelled.', 'BOOKING_ALREADY_CANCELLED');
+      throw new ConflictError(
+        'This booking has already been cancelled.',
+        'BOOKING_ALREADY_CANCELLED',
+      );
     }
 
     const event = await EventModel.findById(existing.eventId).session(session);
@@ -248,7 +254,10 @@ export async function cancelBooking(bookingId: string, userId: string): Promise<
     );
 
     if (!updatedBooking) {
-      throw new ConflictError('This booking has already been cancelled.', 'BOOKING_ALREADY_CANCELLED');
+      throw new ConflictError(
+        'This booking has already been cancelled.',
+        'BOOKING_ALREADY_CANCELLED',
+      );
     }
 
     // Restore seats exactly once inside the same transaction

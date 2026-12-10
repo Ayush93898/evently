@@ -507,7 +507,8 @@ export function AdminPage() {
                                   <EventImage
                                     src={ev.imageUrl}
                                     alt={ev.name}
-                                    category={ev.category} compact
+                                    category={ev.category}
+                                    compact
                                   />
                                 </div>
                                 <div className="min-w-0">
@@ -727,7 +728,10 @@ export function AdminPage() {
           >
             <header className="flex items-center justify-between gap-4 border-b border-outline-variant pb-4">
               <div>
-                <h2 id="event-form-title" className="font-headline text-headline-sm text-on-surface">
+                <h2
+                  id="event-form-title"
+                  className="font-headline text-headline-sm text-on-surface"
+                >
                   {editingEvent ? 'Edit event' : 'Create new event'}
                 </h2>
                 <p className="text-body-sm text-on-surface-variant mt-0.5">
