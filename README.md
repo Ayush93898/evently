@@ -6,10 +6,10 @@
 
 ## Key Features
 - **Midnight Editorial UI**: Deep charcoal surfaces (`#111318`–`#282A2F`), electric violet (`#7C3AED`, `#D2BBFF`), restrained cyan (`#4CD7F6`), Space Grotesk / Inter / Space Mono typography, `tabular-nums`, and responsive layouts verified at `1440×900` and `390×844`.
-- **Secure Authentication & RBAC**: `bcryptjs` password hashing, `HttpOnly` JWT cookies (`SameSite=Lax`, `Secure` in production — never `localStorage`), CSRF Origin validation, Helmet, and rate limiting. Public sign-ups always receive `role: 'user'`; admins are provisioned via an idempotent environment-driven seeder.
-- **Transactional Ticket Booking & Concurrency Safety**: MongoDB replica-set multi-document transactions with transient `WriteConflict` retries and conditional atomic seat decrements/restorations so `availableSeats` never drops below `0` and cancelled seats are restored exactly once.
+- **Secure Authentication & Fail-Closed Admin Seeding**: `bcryptjs` password hashing, `HttpOnly` JWT cookies (`SameSite=Lax`, `Secure` in production — never `localStorage`), CSRF Origin validation, Helmet, and rate limiting. Public sign-ups always receive `role: 'user'`; admins are provisioned via an environment-driven seeder that stays idempotent for existing admins and refuses to promote existing normal users (`AdminSeedConflictError`).
+- **Transactional Ticket Booking, Idempotency & Concurrency Safety**: MongoDB replica-set multi-document transactions (`session.withTransaction` with `snapshot` read concern and `majority` write concern) retry only on retryable `TransientTransactionError` / `WriteConflict` (never blindly re-running on `UnknownTransactionCommitResult`). End-to-end `Idempotency-Key` support (React frontend header + partial unique MongoDB index + post-commit reconciliation) guarantees at-most-once booking creation and atomic cancellation.
+- **Transactional Event Lifecycle Coordination**: `archiveEvent` and `updateEvent` (date changes) run inside MongoDB transactions that acquire a write lock on the `Event` document and verify zero confirmed bookings atomically, preventing concurrent booking vs. archive/date-change races.
 - **Integer Paise Pricing & Booking Snapshots**: All prices are stored as integer paise (`ticketPricePaise`), totals are computed strictly on the server, and bookings snapshot `ticketPriceAtBookingPaise` so historical receipts remain immutable.
-- **Full Admin Console**: Live database-backed metrics, create/edit event modal with 16:9 image preview (generic edit never alters seat counts), atomic `add-seats` modal with live capacity preview, and soft-archival (`deletedAt`) with `409 Conflict` protection when confirmed bookings exist.
 - **Interactive API Docs**: OpenAPI 3.0.3 Swagger UI served at `/api/docs` (JSON at `/api/docs.json`).
 
 ## Screenshots
@@ -29,7 +29,7 @@ Additional captured screenshots live in [`docs/screenshots/`](docs/screenshots/)
 evently/
 ├── client/          # React + Vite + Tailwind Midnight Editorial SPA & Vitest suites
 ├── server/          # Express + Mongoose modular monolith, seeders, Jest/Supertest/concurrency tests
-├── e2e/             # Playwright 16-journey E2E suite & screenshot verification
+├── e2e/             # Playwright 4-test isolated E2E suite & screenshot verification
 ├── docs/            # System design, DB design, API contract, TDD plan, ADRs, test report, screenshots
 ├── prompts/         # AI workflow & prompt documentation
 ├── .github/workflows/ci.yml
@@ -43,24 +43,24 @@ evently/
 - Docker (for local MongoDB replica set via `docker-compose.yml`) or a MongoDB Atlas URI
 
 ### 2. Environment Variables
-Copy `.env.example` to `.env` and populate values:
+Copy `.env.example` to `.env` at the monorepo root (`server/src/config/env.ts` resolves the root `.env` relative to the config module location so both `npm run dev` and `--workspace=server` commands load it reliably):
 ```bash
 cp .env.example .env
 ```
 Required variables:
 - `MONGODB_URI`: MongoDB replica-set connection string (replica set required for ACID transactions)
-- `JWT_SECRET`: Strong secret (minimum 32 characters)
+- `JWT_SECRET`: Strong secret (minimum 32 characters in production)
 - `CLIENT_ORIGIN`: Allowed frontend origin (e.g., `http://localhost:5173` in dev or your Render URL in prod)
-- `ADMIN_NAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`: Used only by the idempotent admin seeder (`npm run seed:admin --workspace=server`)
+- `ADMIN_NAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`: Used only by the environment-driven admin seeder (`npm run seed:admin --workspace=server`)
 
 ### 3. Install, Seed & Run
 ```bash
-npm install
+npm ci
 
 # Start local MongoDB replica set (optional if using MongoDB Atlas)
 docker compose up -d
 
-# Seed admin (from env vars) and sample Indian events (both idempotent)
+# Seed admin (from root .env) and sample Indian events (both idempotent)
 npm run seed:admin --workspace=server
 npm run seed:events --workspace=server
 
@@ -77,10 +77,10 @@ All test suites run self-contained (backend & E2E suites spin up an isolated `Mo
 npm run format:check          # Prettier formatting check
 npm run lint                  # ESLint across client and server
 npm run typecheck             # Strict tsc --noEmit for client and server
-npm run test:server:coverage  # 23 Jest + Supertest + real concurrency tests (91.83% Stmts / 93.13% Lines)
-npm run test:client           # 13 Vitest + React Testing Library tests
+npm run test:server:coverage  # 37 Jest + Supertest + real concurrency tests (91.19% Stmts / 92.39% Lines)
+npm run test:client           # 15 Vitest + React Testing Library tests
 npm run build                 # Production client (Vite) + server (tsc) build
-npm run test:e2e              # 16-journey Playwright E2E suite
+npm run test:e2e              # 4 isolated Playwright E2E tests (all 16 user/admin journeys + 10 screenshots)
 ```
 See [`docs/test-report.md`](docs/test-report.md) for full verified coverage tables and concurrency test details.
 
@@ -107,6 +107,6 @@ EVENTLY is configured for **single-origin deployment** on Render:
 - **External Image URLs**: Seeded events reuse the curated URLs from the provided design export; if an environment blocks external image hosts, `EventImage` renders Midnight Editorial category-tinted fallback artwork automatically.
 
 ## My AI Usage
-- **AI Assistant Used**: Gemini was used as an AI pair-programmer for architecture scaffolding, TDD test creation, backend/frontend implementation, debugging, Playwright E2E verification, and technical documentation.
+- **AI Assistant Used**: Gemini was used as an AI pair-programmer for architecture scaffolding, TDD test creation, backend/frontend implementation, security/concurrency remediation, Playwright E2E verification, and technical documentation.
 - **Verification & Controls**: Every generated module was verified against real automated tests (Jest + Supertest + MongoDB replica-set concurrency tests, Vitest + React Testing Library, and Playwright E2E tests), strict TypeScript checks, ESLint, Prettier, and visual screenshot inspection rather than accepted blindly.
 - **Attribution**: All AI-assisted commits carry the `AI-Co-authored-by: Gemini` Git trailer, and prompt summaries are documented in [`prompts/`](prompts/).
