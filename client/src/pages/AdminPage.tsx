@@ -507,7 +507,7 @@ export function AdminPage() {
                                   <EventImage
                                     src={ev.imageUrl}
                                     alt={ev.name}
-                                    category={ev.category}
+                                    category={ev.category} compact
                                   />
                                 </div>
                                 <div className="min-w-0">

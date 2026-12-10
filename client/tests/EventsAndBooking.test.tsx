@@ -79,7 +79,6 @@ describe('EventCard, EventDetailsPage & BookingConfirmationPage', () => {
       login: vi.fn(),
       register: vi.fn(),
       logout: vi.fn(),
-      refreshUser: vi.fn(),
     });
     vi.spyOn(eventsApi, 'fetchEventById').mockResolvedValue(sampleEvent);
 
@@ -114,7 +113,6 @@ describe('EventCard, EventDetailsPage & BookingConfirmationPage', () => {
       login: vi.fn(),
       register: vi.fn(),
       logout: vi.fn(),
-      refreshUser: vi.fn(),
     });
     vi.spyOn(eventsApi, 'fetchEventById').mockResolvedValue({
       ...sampleEvent,
@@ -148,7 +146,6 @@ describe('EventCard, EventDetailsPage & BookingConfirmationPage', () => {
       login: vi.fn(),
       register: vi.fn(),
       logout: vi.fn(),
-      refreshUser: vi.fn(),
     });
     vi.spyOn(eventsApi, 'fetchEventById').mockResolvedValue(sampleEvent);
     vi.spyOn(bookingsApi, 'createBookingRequest').mockRejectedValue(

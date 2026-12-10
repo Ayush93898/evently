@@ -15,7 +15,6 @@ function mockAuthState(overrides: Partial<ReturnType<typeof AuthContextModule.us
     login: vi.fn(),
     register: vi.fn(),
     logout: vi.fn(),
-    refreshUser: vi.fn(),
     ...overrides,
   });
 }

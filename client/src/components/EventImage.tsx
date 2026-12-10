@@ -7,6 +7,7 @@ interface EventImageProps {
   alt: string;
   category?: EventCategory;
   className?: string;
+  compact?: boolean;
 }
 
 const CATEGORY_GRADIENTS: Record<EventCategory, string> = {
@@ -16,7 +17,13 @@ const CATEGORY_GRADIENTS: Record<EventCategory, string> = {
   conference: 'from-[#1F2544] via-[#1A1B21] to-[#0C0E13]',
 };
 
-export function EventImage({ src, alt, category = 'concert', className = '' }: EventImageProps) {
+export function EventImage({
+  src,
+  alt,
+  category = 'concert',
+  className = '',
+  compact = false,
+}: EventImageProps) {
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
@@ -24,6 +31,20 @@ export function EventImage({ src, alt, category = 'concert', className = '' }: E
   }, [src]);
 
   if (!src || failed) {
+    if (compact) {
+      return (
+        <div
+          role="img"
+          aria-label={alt}
+          className={`w-full h-full bg-gradient-to-br ${CATEGORY_GRADIENTS[category]} flex items-center justify-center ${className}`}
+        >
+          <span className="font-mono text-[10px] font-semibold text-secondary uppercase tracking-wider">
+            {category.slice(0, 3)}
+          </span>
+        </div>
+      );
+    }
+
     return (
       <div
         role="img"
