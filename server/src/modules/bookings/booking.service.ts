@@ -1,6 +1,16 @@
 import crypto from 'crypto';
 import mongoose from 'mongoose';
-import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../../utils/errors';
+import {
+  isUnknownTransactionCommitResult,
+  runInTransaction,
+} from '../../database/transaction';
+import {
+  BadRequestError,
+  ConflictError,
+  ForbiddenError,
+  NotFoundError,
+  ServiceUnavailableError,
+} from '../../utils/errors';
 import { EventModel, IEvent, SerializedEvent, serializeEvent } from '../events/event.model';
 import { BookingModel, BookingStatus, IBooking } from './booking.model';
 
@@ -16,6 +26,11 @@ export interface SerializedBooking {
   bookedAt: string;
   cancelledAt: string | null;
   event: SerializedEvent | null;
+}
+
+export interface CreateBookingResult {
+  booking: SerializedBooking;
+  idempotentReplay: boolean;
 }
 
 function generateBookingReference(city: string): string {
@@ -45,120 +60,172 @@ function serializeBooking(booking: IBooking, eventDoc: IEvent | null): Serialize
   };
 }
 
-function isTransientMongoError(err: unknown): boolean {
-  if (!err || typeof err !== 'object') return false;
-  const mongoErr = err as { code?: number; errorLabels?: string[] };
-  return (
-    mongoErr.code === 112 ||
-    (Array.isArray(mongoErr.errorLabels) &&
-      (mongoErr.errorLabels.includes('TransientTransactionError') ||
-        mongoErr.errorLabels.includes('UnknownTransactionCommitResult')))
-  );
+function isDuplicateKeyError(err: unknown): boolean {
+  return Boolean(err && typeof err === 'object' && (err as { code?: number }).code === 11000);
 }
 
-async function runInTransaction<T>(
-  fn: (session: mongoose.ClientSession) => Promise<T>,
-): Promise<T> {
-  const maxRetries = 5;
-  let lastError: unknown;
-
-  for (let attempt = 1; attempt <= maxRetries; attempt++) {
-    const session = await mongoose.startSession();
-    try {
-      let result!: T;
-      await session.withTransaction(async () => {
-        result = await fn(session);
-      });
-      return result;
-    } catch (err) {
-      lastError = err;
-      if (isTransientMongoError(err) && attempt < maxRetries) {
-        await new Promise((r) => setTimeout(r, 25 * attempt));
-        continue;
-      }
-      throw err;
-    } finally {
-      await session.endSession();
-    }
+async function resolveExistingIdempotentBooking(
+  userObjectId: mongoose.Types.ObjectId,
+  eventObjectId: mongoose.Types.ObjectId,
+  idempotencyKey: string,
+  tickets: number,
+  session?: mongoose.ClientSession,
+): Promise<CreateBookingResult | null> {
+  const query = BookingModel.findOne({
+    userId: userObjectId,
+    eventId: eventObjectId,
+    idempotencyKey,
+  });
+  const existing = session ? await query.session(session) : await query;
+  if (!existing) {
+    return null;
   }
 
-  throw lastError;
+  if (existing.tickets !== tickets) {
+    throw new ConflictError(
+      'This idempotency key was already used for a different ticket quantity.',
+      'IDEMPOTENCY_KEY_CONFLICT',
+    );
+  }
+
+  const eventQuery = EventModel.findById(existing.eventId);
+  const eventDoc = session ? await eventQuery.session(session) : await eventQuery;
+  return {
+    booking: serializeBooking(existing, eventDoc),
+    idempotentReplay: true,
+  };
 }
 
 export async function createBooking(
   userId: string,
   eventId: string,
   tickets: number,
-): Promise<SerializedBooking> {
+  idempotencyKey?: string,
+): Promise<CreateBookingResult> {
   if (!mongoose.Types.ObjectId.isValid(eventId)) {
     throw new BadRequestError('Invalid event ID format.', 'INVALID_EVENT_ID');
   }
 
-  return runInTransaction(async (session) => {
-    const now = new Date();
+  const userObjectId = new mongoose.Types.ObjectId(userId);
+  const eventObjectId = new mongoose.Types.ObjectId(eventId);
 
-    // Conditional atomic seat reservation inside the transaction
-    const reservedEvent = await EventModel.findOneAndUpdate(
-      {
-        _id: new mongoose.Types.ObjectId(eventId),
-        deletedAt: null,
-        date: { $gt: now },
-        availableSeats: { $gte: tickets },
-      },
-      { $inc: { availableSeats: -tickets } },
-      { new: true, session },
-    );
-
-    if (!reservedEvent) {
-      // Determine exact failure reason for a clear client error code
-      const existing = await EventModel.findById(eventId).session(session);
-      if (!existing) {
-        throw new NotFoundError('Event not found.', 'EVENT_NOT_FOUND');
+  try {
+    return await runInTransaction(async (session) => {
+      if (idempotencyKey) {
+        const replay = await resolveExistingIdempotentBooking(
+          userObjectId,
+          eventObjectId,
+          idempotencyKey,
+          tickets,
+          session,
+        );
+        if (replay) {
+          return replay;
+        }
       }
-      if (existing.deletedAt !== null) {
+
+      const now = new Date();
+
+      // Conditional atomic seat reservation inside the transaction
+      const reservedEvent = await EventModel.findOneAndUpdate(
+        {
+          _id: eventObjectId,
+          deletedAt: null,
+          date: { $gt: now },
+          availableSeats: { $gte: tickets },
+        },
+        { $inc: { availableSeats: -tickets } },
+        { new: true, session },
+      );
+
+      if (!reservedEvent) {
+        const existing = await EventModel.findById(eventObjectId).session(session);
+        if (!existing) {
+          throw new NotFoundError('Event not found.', 'EVENT_NOT_FOUND');
+        }
+        if (existing.deletedAt !== null) {
+          throw new ConflictError(
+            'This event has been archived and is no longer bookable.',
+            'EVENT_ARCHIVED',
+          );
+        }
+        if (existing.date.getTime() <= now.getTime()) {
+          throw new ConflictError(
+            'This event has already started. Bookings are closed.',
+            'EVENT_ALREADY_STARTED',
+          );
+        }
         throw new ConflictError(
-          'This event has been archived and is no longer bookable.',
-          'EVENT_ARCHIVED',
+          existing.availableSeats === 0
+            ? 'This event is sold out.'
+            : `Only ${existing.availableSeats} seat${existing.availableSeats === 1 ? '' : 's'} remaining.`,
+          'INSUFFICIENT_SEATS',
         );
       }
-      if (existing.date.getTime() <= now.getTime()) {
-        throw new ConflictError(
-          'This event has already started. Bookings are closed.',
-          'EVENT_ALREADY_STARTED',
-        );
+
+      // Server-authoritative price calculation & snapshot
+      const ticketPriceAtBookingPaise = reservedEvent.ticketPricePaise;
+      const totalPricePaise = ticketPriceAtBookingPaise * tickets;
+      const bookingReference = generateBookingReference(reservedEvent.city);
+
+      const [createdBooking] = await BookingModel.create(
+        [
+          {
+            bookingReference,
+            userId: userObjectId,
+            eventId: reservedEvent._id,
+            tickets,
+            ticketPriceAtBookingPaise,
+            totalPricePaise,
+            status: 'confirmed',
+            ...(idempotencyKey ? { idempotencyKey } : {}),
+            bookedAt: now,
+            cancelledAt: null,
+          },
+        ],
+        { session },
+      );
+
+      return {
+        booking: serializeBooking(createdBooking, reservedEvent),
+        idempotentReplay: false,
+      };
+    });
+  } catch (err) {
+    // Handle concurrent duplicate-key race on idempotencyKey without double-booking
+    if (idempotencyKey && isDuplicateKeyError(err)) {
+      const replay = await resolveExistingIdempotentBooking(
+        userObjectId,
+        eventObjectId,
+        idempotencyKey,
+        tickets,
+      );
+      if (replay) {
+        return replay;
       }
-      throw new ConflictError(
-        existing.availableSeats === 0
-          ? 'This event is sold out.'
-          : `Only ${existing.availableSeats} seat${existing.availableSeats === 1 ? '' : 's'} remaining.`,
-        'INSUFFICIENT_SEATS',
+    }
+
+    // Handle ambiguous commit outcome safely: never blindly rerun the transaction
+    if (isUnknownTransactionCommitResult(err)) {
+      if (idempotencyKey) {
+        const committed = await resolveExistingIdempotentBooking(
+          userObjectId,
+          eventObjectId,
+          idempotencyKey,
+          tickets,
+        );
+        if (committed) {
+          return committed;
+        }
+      }
+      throw new ServiceUnavailableError(
+        'Booking commit outcome could not be confirmed. Check My Bookings or retry with the same Idempotency-Key.',
+        'AMBIGUOUS_COMMIT_RESULT',
       );
     }
 
-    // Server-authoritative price calculation & snapshot
-    const ticketPriceAtBookingPaise = reservedEvent.ticketPricePaise;
-    const totalPricePaise = ticketPriceAtBookingPaise * tickets;
-    const bookingReference = generateBookingReference(reservedEvent.city);
-
-    const [createdBooking] = await BookingModel.create(
-      [
-        {
-          bookingReference,
-          userId: new mongoose.Types.ObjectId(userId),
-          eventId: reservedEvent._id,
-          tickets,
-          ticketPriceAtBookingPaise,
-          totalPricePaise,
-          status: 'confirmed',
-          bookedAt: now,
-          cancelledAt: null,
-        },
-      ],
-      { session },
-    );
-
-    return serializeBooking(createdBooking, reservedEvent);
-  });
+    throw err;
+  }
 }
 
 export async function getUserBookings(userId: string): Promise<SerializedBooking[]> {
@@ -204,69 +271,79 @@ export async function cancelBooking(bookingId: string, userId: string): Promise<
     throw new BadRequestError('Invalid booking ID format.', 'INVALID_BOOKING_ID');
   }
 
-  return runInTransaction(async (session) => {
-    const existing = await BookingModel.findById(bookingId).session(session);
-    if (!existing) {
-      throw new NotFoundError('Booking not found.', 'BOOKING_NOT_FOUND');
-    }
+  try {
+    return await runInTransaction(async (session) => {
+      const existing = await BookingModel.findById(bookingId).session(session);
+      if (!existing) {
+        throw new NotFoundError('Booking not found.', 'BOOKING_NOT_FOUND');
+      }
 
-    if (existing.userId.toString() !== userId) {
-      throw new ForbiddenError(
-        'Only the booking owner can cancel this booking.',
-        'BOOKING_FORBIDDEN',
-      );
-    }
+      if (existing.userId.toString() !== userId) {
+        throw new ForbiddenError(
+          'Only the booking owner can cancel this booking.',
+          'BOOKING_FORBIDDEN',
+        );
+      }
 
-    if (existing.status === 'cancelled') {
-      throw new ConflictError(
-        'This booking has already been cancelled.',
-        'BOOKING_ALREADY_CANCELLED',
-      );
-    }
+      if (existing.status === 'cancelled') {
+        throw new ConflictError(
+          'This booking has already been cancelled.',
+          'BOOKING_ALREADY_CANCELLED',
+        );
+      }
 
-    const event = await EventModel.findById(existing.eventId).session(session);
-    if (!event) {
-      throw new NotFoundError('Associated event not found.', 'EVENT_NOT_FOUND');
-    }
+      const event = await EventModel.findById(existing.eventId).session(session);
+      if (!event) {
+        throw new NotFoundError('Associated event not found.', 'EVENT_NOT_FOUND');
+      }
 
-    const now = new Date();
-    if (event.date.getTime() <= now.getTime()) {
-      throw new ConflictError(
-        'Bookings cannot be cancelled after the event has started.',
-        'EVENT_ALREADY_STARTED',
-      );
-    }
+      const now = new Date();
+      if (event.date.getTime() <= now.getTime()) {
+        throw new ConflictError(
+          'Bookings cannot be cancelled after the event has started.',
+          'EVENT_ALREADY_STARTED',
+        );
+      }
 
-    // Conditional atomic transition confirmed -> cancelled
-    const updatedBooking = await BookingModel.findOneAndUpdate(
-      {
-        _id: existing._id,
-        userId: new mongoose.Types.ObjectId(userId),
-        status: 'confirmed',
-      },
-      {
-        $set: {
-          status: 'cancelled',
-          cancelledAt: now,
+      // Conditional atomic transition confirmed -> cancelled
+      const updatedBooking = await BookingModel.findOneAndUpdate(
+        {
+          _id: existing._id,
+          userId: new mongoose.Types.ObjectId(userId),
+          status: 'confirmed',
         },
-      },
-      { new: true, session },
-    );
+        {
+          $set: {
+            status: 'cancelled',
+            cancelledAt: now,
+          },
+        },
+        { new: true, session },
+      );
 
-    if (!updatedBooking) {
-      throw new ConflictError(
-        'This booking has already been cancelled.',
-        'BOOKING_ALREADY_CANCELLED',
+      if (!updatedBooking) {
+        throw new ConflictError(
+          'This booking has already been cancelled.',
+          'BOOKING_ALREADY_CANCELLED',
+        );
+      }
+
+      // Restore seats exactly once inside the same transaction
+      const updatedEvent = await EventModel.findOneAndUpdate(
+        { _id: event._id },
+        { $inc: { availableSeats: updatedBooking.tickets } },
+        { new: true, session },
+      );
+
+      return serializeBooking(updatedBooking, updatedEvent ?? event);
+    });
+  } catch (err) {
+    if (isUnknownTransactionCommitResult(err)) {
+      throw new ServiceUnavailableError(
+        'Cancellation commit outcome could not be confirmed. Please refresh My Bookings to verify status.',
+        'AMBIGUOUS_COMMIT_RESULT',
       );
     }
-
-    // Restore seats exactly once inside the same transaction
-    const updatedEvent = await EventModel.findOneAndUpdate(
-      { _id: event._id },
-      { $inc: { availableSeats: updatedBooking.tickets } },
-      { new: true, session },
-    );
-
-    return serializeBooking(updatedBooking, updatedEvent ?? event);
-  });
+    throw err;
+  }
 }

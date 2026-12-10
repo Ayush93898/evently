@@ -11,6 +11,7 @@ export interface IBooking extends Document {
   ticketPriceAtBookingPaise: number;
   totalPricePaise: number;
   status: BookingStatus;
+  idempotencyKey?: string;
   bookedAt: Date;
   cancelledAt: Date | null;
 }
@@ -67,6 +68,11 @@ const bookingSchema = new Schema<IBooking>(
       default: 'confirmed',
       required: true,
     },
+    idempotencyKey: {
+      type: String,
+      trim: true,
+      required: false,
+    },
     bookedAt: {
       type: Date,
       default: Date.now,
@@ -84,5 +90,12 @@ const bookingSchema = new Schema<IBooking>(
 
 bookingSchema.index({ userId: 1, bookedAt: -1 });
 bookingSchema.index({ eventId: 1, status: 1 });
+bookingSchema.index(
+  { userId: 1, eventId: 1, idempotencyKey: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { idempotencyKey: { $type: 'string' } },
+  },
+);
 
 export const BookingModel = mongoose.model<IBooking>('Booking', bookingSchema);

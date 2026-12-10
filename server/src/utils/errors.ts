@@ -42,3 +42,12 @@ export class ConflictError extends AppError {
     super(409, code, message);
   }
 }
+
+export class ServiceUnavailableError extends AppError {
+  constructor(
+    message = 'The operation outcome could not be confirmed. Please retry safely.',
+    code = 'SERVICE_UNAVAILABLE',
+  ) {
+    super(503, code, message);
+  }
+}

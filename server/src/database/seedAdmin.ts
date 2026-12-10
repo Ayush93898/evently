@@ -3,6 +3,16 @@ import { env } from '../config/env';
 import { UserModel } from '../modules/auth/user.model';
 import { connectDatabase, disconnectDatabase } from './connect';
 
+export class AdminSeedConflictError extends Error {
+  constructor(email: string) {
+    super(
+      `Refusing to seed admin: email "${email}" already belongs to a non-admin user account. Automatic role promotion is disabled.`,
+    );
+    this.name = 'AdminSeedConflictError';
+    Object.setPrototypeOf(this, AdminSeedConflictError.prototype);
+  }
+}
+
 export async function seedAdminFromEnv(): Promise<{ created: boolean; email: string }> {
   const name = process.env.ADMIN_NAME?.trim();
   const email = process.env.ADMIN_EMAIL?.trim().toLowerCase();
@@ -21,8 +31,7 @@ export async function seedAdminFromEnv(): Promise<{ created: boolean; email: str
   const existing = await UserModel.findOne({ email });
   if (existing) {
     if (existing.role !== 'admin') {
-      existing.role = 'admin';
-      await existing.save();
+      throw new AdminSeedConflictError(email);
     }
     return { created: false, email };
   }

@@ -6,7 +6,7 @@ import {
   getBookingByIdForUser,
   getUserBookings,
 } from './booking.service';
-import { createBookingSchema } from './booking.validator';
+import { createBookingSchema, idempotencyKeySchema } from './booking.validator';
 
 export async function bookEventHandler(
   req: Request,
@@ -14,8 +14,26 @@ export async function bookEventHandler(
   next: NextFunction,
 ): Promise<void> {
   try {
-    const { tickets } = createBookingSchema.parse(req.body);
-    const booking = await createBooking(req.user!.id, req.params.eventId, tickets);
+    const parsedBody = createBookingSchema.parse(req.body);
+    const headerKeyRaw = req.header('Idempotency-Key');
+    const idempotencyKey =
+      headerKeyRaw !== undefined
+        ? idempotencyKeySchema.parse(headerKeyRaw)
+        : parsedBody.idempotencyKey;
+
+    const { booking, idempotentReplay } = await createBooking(
+      req.user!.id,
+      req.params.eventId,
+      parsedBody.tickets,
+      idempotencyKey,
+    );
+
+    if (idempotentReplay) {
+      res.setHeader('Idempotency-Replayed', 'true');
+      sendSuccess(res, { booking }, 200);
+      return;
+    }
+
     sendSuccess(res, { booking }, 201);
   } catch (err) {
     next(err);

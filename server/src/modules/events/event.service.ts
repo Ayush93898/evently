@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import mongoose, { FilterQuery, SortOrder } from 'mongoose';
+import { runInTransaction } from '../../database/transaction';
 import { BadRequestError, ConflictError, NotFoundError } from '../../utils/errors';
 import { PaginationMeta } from '../../utils/response';
 import { BookingModel } from '../bookings/booking.model';
@@ -138,44 +139,82 @@ export async function getEventById(eventId: string): Promise<SerializedEvent> {
   return serializeEvent(event);
 }
 
+/**
+ * Updates event metadata. When changing the event date, executes inside a MongoDB
+ * transaction that takes a write lock on the Event document and verifies zero
+ * confirmed bookings atomically — preventing concurrent booking vs. date-change races.
+ */
 export async function updateEvent(
   eventId: string,
   input: UpdateEventInput,
 ): Promise<SerializedEvent> {
   ensureValidObjectId(eventId);
-  const event = await EventModel.findOne({ _id: eventId, deletedAt: null });
-  if (!event) {
-    throw new NotFoundError('Event not found.', 'EVENT_NOT_FOUND');
-  }
 
-  if (input.date && input.date.getTime() !== event.date.getTime()) {
-    const confirmedCount = await BookingModel.countDocuments({
-      eventId: event._id,
-      status: 'confirmed',
-    });
-    if (confirmedCount > 0) {
-      throw new ConflictError(
-        'Cannot change the event date while confirmed bookings exist.',
-        'EVENT_HAS_CONFIRMED_BOOKINGS',
-      );
+  return runInTransaction(async (session) => {
+    const existing = await EventModel.findOne({ _id: eventId, deletedAt: null }).session(session);
+    if (!existing) {
+      throw new NotFoundError('Event not found.', 'EVENT_NOT_FOUND');
     }
-    if (input.date.getTime() <= Date.now()) {
+
+    const isChangingDate = Boolean(input.date && input.date.getTime() !== existing.date.getTime());
+
+    if (isChangingDate && input.date && input.date.getTime() <= Date.now()) {
       throw new BadRequestError('Updated event date must be in the future.', 'INVALID_DATE');
     }
-    event.date = input.date;
-  }
 
-  if (input.name !== undefined) event.name = input.name;
-  if (input.artist !== undefined) event.artist = input.artist || undefined;
-  if (input.description !== undefined) event.description = input.description;
-  if (input.category !== undefined) event.category = input.category;
-  if (input.venue !== undefined) event.venue = input.venue;
-  if (input.city !== undefined) event.city = input.city;
-  if (input.ticketPricePaise !== undefined) event.ticketPricePaise = input.ticketPricePaise;
-  if (input.imageUrl !== undefined) event.imageUrl = input.imageUrl || undefined;
+    const setFields: Record<string, unknown> = {};
+    const unsetFields: Record<string, 1> = {};
 
-  await event.save();
-  return serializeEvent(event);
+    if (isChangingDate && input.date) setFields.date = input.date;
+    if (input.name !== undefined) setFields.name = input.name;
+    if (input.artist !== undefined) {
+      if (input.artist) setFields.artist = input.artist;
+      else unsetFields.artist = 1;
+    }
+    if (input.description !== undefined) setFields.description = input.description;
+    if (input.category !== undefined) setFields.category = input.category;
+    if (input.venue !== undefined) setFields.venue = input.venue;
+    if (input.city !== undefined) setFields.city = input.city;
+    if (input.ticketPricePaise !== undefined) setFields.ticketPricePaise = input.ticketPricePaise;
+    if (input.imageUrl !== undefined) {
+      if (input.imageUrl) setFields.imageUrl = input.imageUrl;
+      else unsetFields.imageUrl = 1;
+    }
+
+    const updateOp: Record<string, unknown> = {};
+    if (Object.keys(setFields).length > 0) updateOp.$set = setFields;
+    if (Object.keys(unsetFields).length > 0) updateOp.$unset = unsetFields;
+
+    // Acquire write lock on the Event document inside the transaction so concurrent
+    // bookings targeting this Event serialize via WiredTiger WriteConflict detection.
+    const updated =
+      Object.keys(updateOp).length > 0
+        ? await EventModel.findOneAndUpdate({ _id: existing._id, deletedAt: null }, updateOp, {
+            new: true,
+            runValidators: true,
+            session,
+          })
+        : existing;
+
+    if (!updated) {
+      throw new NotFoundError('Event not found.', 'EVENT_NOT_FOUND');
+    }
+
+    if (isChangingDate) {
+      const confirmedCount = await BookingModel.countDocuments({
+        eventId: updated._id,
+        status: 'confirmed',
+      }).session(session);
+      if (confirmedCount > 0) {
+        throw new ConflictError(
+          'Cannot change the event date while confirmed bookings exist.',
+          'EVENT_HAS_CONFIRMED_BOOKINGS',
+        );
+      }
+    }
+
+    return serializeEvent(updated);
+  });
 }
 
 export async function addSeatsToEvent(
@@ -197,28 +236,40 @@ export async function addSeatsToEvent(
   return serializeEvent(updated);
 }
 
+/**
+ * Soft-archives an event inside a MongoDB transaction.
+ * Takes a write lock on the Event document before verifying zero confirmed bookings
+ * in the same transaction snapshot so concurrent bookings and archive operations
+ * serialize strictly and can never leave an active booking on an archived event.
+ */
 export async function archiveEvent(eventId: string): Promise<SerializedEvent> {
   ensureValidObjectId(eventId);
 
-  const event = await EventModel.findOne({ _id: eventId, deletedAt: null });
-  if (!event) {
-    throw new NotFoundError('Active event not found.', 'EVENT_NOT_FOUND');
-  }
-
-  const confirmedCount = await BookingModel.countDocuments({
-    eventId: event._id,
-    status: 'confirmed',
-  });
-  if (confirmedCount > 0) {
-    throw new ConflictError(
-      'Cannot archive an event that has active confirmed bookings.',
-      'EVENT_HAS_CONFIRMED_BOOKINGS',
+  return runInTransaction(async (session) => {
+    const archived = await EventModel.findOneAndUpdate(
+      { _id: eventId, deletedAt: null },
+      { $set: { deletedAt: new Date() } },
+      { new: true, session },
     );
-  }
 
-  event.deletedAt = new Date();
-  await event.save();
-  return serializeEvent(event);
+    if (!archived) {
+      throw new NotFoundError('Active event not found.', 'EVENT_NOT_FOUND');
+    }
+
+    const confirmedCount = await BookingModel.countDocuments({
+      eventId: archived._id,
+      status: 'confirmed',
+    }).session(session);
+
+    if (confirmedCount > 0) {
+      throw new ConflictError(
+        'Cannot archive an event that has active confirmed bookings.',
+        'EVENT_HAS_CONFIRMED_BOOKINGS',
+      );
+    }
+
+    return serializeEvent(archived);
+  });
 }
 
 export interface AdminDashboardSummary {
