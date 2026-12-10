@@ -1,0 +1,26 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+client/dist/
+server/dist/
+coverage/
+server/coverage/
+client/coverage/
+
+# Environment
+.env
+.env.local
+.env.*.local
+server/.env
+client/.env
+
+# Playwright & test artifacts
+playwright-report/
+test-results/
+
+# OS & editor
+.DS_Store
+*.log
+*.tsbuildinfo
