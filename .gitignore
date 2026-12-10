@@ -9,12 +9,14 @@ coverage/
 server/coverage/
 client/coverage/
 
-# Environment
+# Environment & secrets
 .env
-.env.local
-.env.*.local
-server/.env
-client/.env
+.env.*
+server/.env*
+client/.env*
+!.env.example
+!server/.env.example
+!client/.env.example
 
 # Playwright & test artifacts
 playwright-report/

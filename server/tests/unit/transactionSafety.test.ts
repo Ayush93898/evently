@@ -1,4 +1,8 @@
+import fs from 'fs';
 import mongoose from 'mongoose';
+import os from 'os';
+import path from 'path';
+import { loadEnvFiles, resolveRootEnvPath } from '../../src/config/env';
 import * as transactionModule from '../../src/database/transaction';
 import { BookingModel } from '../../src/modules/bookings/booking.model';
 import { EventModel } from '../../src/modules/events/event.model';
@@ -8,9 +12,30 @@ import {
   futureDateIso,
 } from '../helpers/testAuth';
 
-describe('MongoDB Transaction Retry Safety & Booking Idempotency', () => {
+describe('MongoDB Transaction Retry Safety, Booking Idempotency & Env Loading', () => {
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  it('resolves and loads monorepo root .env relative to config module location regardless of CWD', () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'evently-env-test-'));
+    const fakeConfigDir = path.join(tmpRoot, 'server', 'src', 'config');
+    fs.mkdirSync(fakeConfigDir, { recursive: true });
+    fs.writeFileSync(path.join(tmpRoot, '.env'), 'EVENTLY_TEST_ROOT_VAR=loaded-from-root\n');
+
+    const prevCwd = process.cwd();
+    delete process.env.EVENTLY_TEST_ROOT_VAR;
+    try {
+      process.chdir(os.tmpdir());
+      expect(resolveRootEnvPath(fakeConfigDir)).toBe(path.join(tmpRoot, '.env'));
+      const loaded = loadEnvFiles(fakeConfigDir);
+      expect(loaded).toContain(path.join(tmpRoot, '.env'));
+      expect(process.env.EVENTLY_TEST_ROOT_VAR).toBe('loaded-from-root');
+    } finally {
+      process.chdir(prevCwd);
+      delete process.env.EVENTLY_TEST_ROOT_VAR;
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
   });
 
   it('classifies TransientTransactionError/WriteConflict as retryable and UnknownTransactionCommitResult as non-retryable', () => {
@@ -101,7 +126,6 @@ describe('MongoDB Transaction Retry Safety & Booking Idempotency', () => {
       ),
     ).rejects.toThrow('Network interrupted during commit');
 
-    // Critical safety guarantee: callback executed strictly once
     expect(callbackRuns).toBe(1);
   });
 
@@ -139,7 +163,6 @@ describe('MongoDB Transaction Retry Safety & Booking Idempotency', () => {
       first.body.data.booking.bookingReference,
     );
 
-    // Same key with different ticket count must fail with 409
     const conflict = await user
       .post(`/api/v1/events/${eventId}/book`)
       .set('Idempotency-Key', key)
@@ -147,19 +170,73 @@ describe('MongoDB Transaction Retry Safety & Booking Idempotency', () => {
     expect(conflict.status).toBe(409);
     expect(conflict.body.error.code).toBe('IDEMPOTENCY_KEY_CONFLICT');
 
-    // Seats were decremented only once (10 - 2 = 8)
     const eventDoc = await EventModel.findById(eventId);
     expect(eventDoc?.availableSeats).toBe(8);
     expect(await BookingModel.countDocuments({ eventId })).toBe(1);
   });
 
-  it('reconciles committed booking on UnknownTransactionCommitResult when Idempotency-Key is present, and returns 503 when unconfirmed', async () => {
+  it('commits a real MongoDB booking transaction, simulates post-commit UnknownTransactionCommitResult, and reconciles without double-booking', async () => {
     const { agent: admin } = await createAuthenticatedAdmin();
-    const { agent: user } = await createAuthenticatedUser({ email: 'ambig@evently.in' });
+    const { agent: user } = await createAuthenticatedUser({ email: 'post-commit-ambig@evently.in' });
 
     const eventRes = await admin.post('/api/v1/events').send({
-      name: 'Ambiguous Commit Opera',
-      description: 'Testing ambiguous commit outcome reconciliation.',
+      name: 'Post-Commit Ambiguous Concert',
+      description: 'Real transaction commits before UnknownTransactionCommitResult is thrown.',
+      category: 'concert',
+      venue: 'Shanmukhananda Hall',
+      city: 'Mumbai',
+      date: futureDateIso(28),
+      ticketPricePaise: 150000,
+      totalSeats: 10,
+    });
+    const eventId = eventRes.body.data.event.id as string;
+    const key = 'idem-real-post-commit-001';
+
+    // Intercept session.withTransaction: execute & commit the REAL MongoDB transaction,
+    // then throw UnknownTransactionCommitResult to simulate a dropped ack after commit.
+    let txExecutions = 0;
+    const realStartSession = mongoose.startSession.bind(mongoose);
+    jest.spyOn(mongoose, 'startSession').mockImplementation(async () => {
+      const session = await realStartSession();
+      const origWithTx = session.withTransaction.bind(session);
+      jest.spyOn(session, 'withTransaction').mockImplementation(async (fn, opts) => {
+        txExecutions++;
+        await origWithTx(fn, opts);
+        throw Object.assign(new Error('Simulated network drop after server commit'), {
+          errorLabels: ['UnknownTransactionCommitResult'],
+        });
+      });
+      return session;
+    });
+
+    const response = await user
+      .post(`/api/v1/events/${eventId}/book`)
+      .set('Idempotency-Key', key)
+      .send({ tickets: 3 });
+
+    // Service reconciled the real committed booking without re-running the transaction
+    expect(response.status).toBe(200);
+    expect(response.headers['idempotency-replayed']).toBe('true');
+    expect(response.body.data.booking.tickets).toBe(3);
+    expect(txExecutions).toBe(1);
+
+    // Seats were decremented strictly once (10 - 3 = 7) and only 1 booking exists
+    const eventDoc = await EventModel.findById(eventId);
+    expect(eventDoc?.availableSeats).toBe(7);
+
+    const bookings = await BookingModel.find({ eventId });
+    expect(bookings).toHaveLength(1);
+    expect(bookings[0]._id.toString()).toBe(response.body.data.booking.id);
+    expect(bookings[0].idempotencyKey).toBe(key);
+  });
+
+  it('returns 503 AMBIGUOUS_COMMIT_RESULT when UnknownTransactionCommitResult occurs without a committed booking', async () => {
+    const { agent: admin } = await createAuthenticatedAdmin();
+    const { agent: user } = await createAuthenticatedUser({ email: 'unconfirmed@evently.in' });
+
+    const eventRes = await admin.post('/api/v1/events').send({
+      name: 'Unconfirmed Commit Opera',
+      description: 'Testing unconfirmed UnknownTransactionCommitResult error response.',
       category: 'theatre',
       venue: 'Prithvi Theatre',
       city: 'Mumbai',
@@ -168,29 +245,12 @@ describe('MongoDB Transaction Retry Safety & Booking Idempotency', () => {
       totalSeats: 10,
     });
     const eventId = eventRes.body.data.event.id as string;
-    const key = 'idem-ambiguous-commit-001';
-
-    // 1. Seed a committed booking with that key, then simulate UnknownTransactionCommitResult
-    const initial = await user
-      .post(`/api/v1/events/${eventId}/book`)
-      .set('Idempotency-Key', key)
-      .send({ tickets: 2 });
-    expect(initial.status).toBe(201);
 
     const ambiguousErr = Object.assign(new Error('Commit result unknown'), {
       errorLabels: ['UnknownTransactionCommitResult'],
     });
     jest.spyOn(transactionModule, 'runInTransaction').mockRejectedValueOnce(ambiguousErr);
 
-    const reconciled = await user
-      .post(`/api/v1/events/${eventId}/book`)
-      .set('Idempotency-Key', key)
-      .send({ tickets: 2 });
-    expect(reconciled.status).toBe(200);
-    expect(reconciled.body.data.booking.id).toBe(initial.body.data.booking.id);
-
-    // 2. Without a committed record, UnknownTransactionCommitResult returns 503 AMBIGUOUS_COMMIT_RESULT
-    jest.spyOn(transactionModule, 'runInTransaction').mockRejectedValueOnce(ambiguousErr);
     const unconfirmed = await user
       .post(`/api/v1/events/${eventId}/book`)
       .set('Idempotency-Key', 'idem-unconfirmed-commit-002')

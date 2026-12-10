@@ -1,7 +1,31 @@
 import dotenv from 'dotenv';
+import fs from 'fs';
+import path from 'path';
 import { z } from 'zod';
 
-dotenv.config();
+/**
+ * Resolves the monorepo root `.env` path relative to this module's location
+ * (`server/src/config` in dev/test or `server/dist/config` in compiled production),
+ * so root `.env` is loaded reliably regardless of `process.cwd()`.
+ */
+export function resolveRootEnvPath(fromDir: string = __dirname): string {
+  return path.resolve(fromDir, '../../../.env');
+}
+
+export function loadEnvFiles(fromDir: string = __dirname): string[] {
+  const loaded: string[] = [];
+  const candidates = [resolveRootEnvPath(fromDir), path.resolve(fromDir, '../../.env')];
+
+  for (const envPath of candidates) {
+    if (fs.existsSync(envPath)) {
+      dotenv.config({ path: envPath, override: false });
+      loaded.push(envPath);
+    }
+  }
+  return loaded;
+}
+
+loadEnvFiles();
 
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
