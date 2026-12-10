@@ -15,7 +15,24 @@ async function assertNoHorizontalOverflow(page: Page, label: string) {
   expect(overflow, `Horizontal overflow detected on ${label}`).toBe(false);
 }
 
-test.describe('EVENTLY Full-Stack E2E Journeys & Visual Verification', () => {
+async function registerFreshUser(page: Page, prefix: string): Promise<{
+  email: string;
+  password: string;
+}> {
+  const email = `${prefix}.${Date.now()}.${Math.floor(Math.random() * 1000)}@evently.local`;
+  const password = 'SecurePass!2027';
+
+  await page.goto('/auth?mode=signup');
+  await page.getByLabel(/full name/i).fill('Aarav Mehta');
+  await page.getByLabel(/email address/i).fill(email);
+  await page.getByLabel(/^password$/i).fill(password);
+  await page.getByLabel(/confirm password/i).fill(password);
+  await page.getByRole('button', { name: /create account/i }).click();
+  await expect(page).toHaveURL('/');
+  return { email, password };
+}
+
+test.describe('EVENTLY Full-Stack E2E Suites', () => {
   const consoleErrors: string[] = [];
 
   test.beforeEach(async ({ page }) => {
@@ -30,52 +47,76 @@ test.describe('EVENTLY Full-Stack E2E Journeys & Visual Verification', () => {
     });
   });
 
-  test('executes complete user registration, discovery, booking, cancellation, and admin CRUD lifecycle', async ({
-    page,
-  }) => {
+  test.afterEach(() => {
+    const fatalErrors = consoleErrors.filter(
+      (msg) => !msg.includes('Failed to load resource') && !msg.includes('ERR_NAME_NOT_RESOLVED'),
+    );
+    expect(fatalErrors, `Unexpected console errors: ${fatalErrors.join('; ')}`).toEqual([]);
+  });
+
+  test('public discovery, search filtering, and responsive home layout', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
 
-    // 1. Explore Homepage (Desktop)
     await page.goto('/');
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
     await expect(page.locator('article').first()).toBeVisible();
     await assertNoHorizontalOverflow(page, 'home-desktop');
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'home-desktop.png'), fullPage: false });
 
-    // 2. Search and combined filters
     await page.goto('/search');
     await expect(page.locator('article').first()).toBeVisible();
+    await assertNoHorizontalOverflow(page, 'search-desktop');
     await page.screenshot({
       path: path.join(SCREENSHOT_DIR, 'search-desktop.png'),
       fullPage: false,
     });
-    const searchInput = page.getByPlaceholder(/search event/i);
-    await searchInput.fill('Mumbai');
-    await page.waitForTimeout(400);
-    await expect(page.locator('article').first()).toBeVisible();
-    await assertNoHorizontalOverflow(page, 'search-desktop');
 
-    // 3. Register a new account
-    const userEmail = `aarav.e2e.${Date.now()}@evently.local`;
-    const userPass = 'SecurePass!2027';
+    const searchResponsePromise = page.waitForResponse(
+      (res) => res.url().includes('/api/v1/events/search') && res.url().includes('q=Mumbai'),
+    );
+    await page.getByPlaceholder(/search event/i).fill('Mumbai');
+    await searchResponsePromise;
+    await expect(page.locator('article').first()).toBeVisible();
+
+    // Mobile home check (390x844)
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/');
+    await expect(page.locator('article').first()).toBeVisible();
+    await assertNoHorizontalOverflow(page, 'home-mobile');
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'home-mobile.png'), fullPage: false });
+  });
+
+  test('user registration, login round-trip, and admin route access denial', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
 
     await page.goto('/auth?mode=signup');
-    await page.screenshot({
-      path: path.join(SCREENSHOT_DIR, 'auth-desktop.png'),
-      fullPage: false,
-    });
-    await page.getByLabel(/full name/i).fill('Aarav Mehta');
-    await page.getByLabel(/email address/i).fill(userEmail);
-    await page.getByLabel(/^password$/i).fill(userPass);
-    await page.getByLabel(/confirm password/i).fill(userPass);
-    await page.getByRole('button', { name: /create account/i }).click();
-    await expect(page).toHaveURL('/');
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'auth-desktop.png'), fullPage: false });
 
-    // 4. Verify normal user is denied access to /admin
+    const { email, password } = await registerFreshUser(page, 'authflow');
+
+    // Normal user must be redirected away from /admin
     await page.goto('/admin');
     await expect(page).toHaveURL('/');
 
-    // 5. Open Event Details page
+    // Log out and log back in with the newly registered account
+    await page.request.post('/api/v1/auth/logout');
+    await page.goto('/auth');
+    await page.getByLabel(/email address/i).fill(email);
+    await page.getByLabel(/^password$/i).fill(password);
+    await page.getByRole('button', { name: /log in/i }).click();
+    await expect(page).toHaveURL('/');
+
+    // Confirm authenticated access to /bookings
+    await page.goto('/bookings');
+    await expect(page.getByRole('heading', { name: /my bookings/i })).toBeVisible();
+  });
+
+  test('ticket booking, reload-safe confirmation, My Bookings, and cancellation restoring seats', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await registerFreshUser(page, 'bookflow');
+
     await page.goto('/search');
     await page.locator('article a').first().click();
     await expect(page).toHaveURL(/\/events\/[a-f0-9]+/);
@@ -87,20 +128,14 @@ test.describe('EVENTLY Full-Stack E2E Journeys & Visual Verification', () => {
       fullPage: false,
     });
 
-    // Capture initial available seats
-    const initialSeatsText = await page
-      .locator('aside')
-      .locator('p.font-mono')
-      .first()
-      .textContent();
-    const initialSeats = Number(initialSeatsText?.trim() || '0');
+    const seatsLocator = page.locator('aside').locator('p.font-mono').first();
+    const initialSeats = Number((await seatsLocator.textContent())?.trim() || '0');
     expect(initialSeats).toBeGreaterThan(2);
 
-    // 6. Book 2 tickets
+    // Book 2 tickets
     await page.getByRole('button', { name: /increase tickets/i }).click();
     await page.getByRole('button', { name: /confirm booking/i }).click();
 
-    // 7. Verify Booking Confirmation page & reload persistence
     await expect(page).toHaveURL(/\/bookings\/[a-f0-9]+\/confirmation/);
     const bookingRef = (await page.getByTestId('booking-reference').textContent())?.trim() || '';
     expect(bookingRef).toMatch(/^EVT-/);
@@ -109,20 +144,15 @@ test.describe('EVENTLY Full-Stack E2E Journeys & Visual Verification', () => {
       fullPage: false,
     });
 
-    // Reload confirmation page to verify persistence from backend
+    // Reload confirmation page to verify backend persistence
     await page.reload();
     await expect(page.getByTestId('booking-reference')).toHaveText(bookingRef);
 
-    // Verify seats decremented on event page
+    // Verify seats decremented by 2
     await page.goto(eventUrl);
-    const afterBookSeatsText = await page
-      .locator('aside')
-      .locator('p.font-mono')
-      .first()
-      .textContent();
-    expect(Number(afterBookSeatsText?.trim())).toBe(initialSeats - 2);
+    await expect(seatsLocator).toHaveText(String(initialSeats - 2));
 
-    // 8. View My Bookings
+    // View My Bookings & cancel
     await page.goto('/bookings');
     await expect(page.getByText(bookingRef)).toBeVisible();
     await assertNoHorizontalOverflow(page, 'my-bookings-desktop');
@@ -131,32 +161,36 @@ test.describe('EVENTLY Full-Stack E2E Journeys & Visual Verification', () => {
       fullPage: false,
     });
 
-    // 9. Cancel booking via confirmation modal
     await page.getByRole('button', { name: /cancel booking/i }).first().click();
     await expect(page.getByRole('alertdialog')).toBeVisible();
     await page.getByRole('button', { name: /confirm cancellation/i }).click();
 
-    // 10. Verify Cancelled tab & restored seat availability
     await page.getByRole('tab', { name: /cancelled/i }).click();
     await expect(page.getByText(bookingRef)).toBeVisible();
 
+    // Verify seats restored and capture mobile event details screenshot
     await page.goto(eventUrl);
-    const afterCancelSeatsText = await page
-      .locator('aside')
-      .locator('p.font-mono')
-      .first()
-      .textContent();
-    expect(Number(afterCancelSeatsText?.trim())).toBe(initialSeats);
+    await expect(seatsLocator).toHaveText(String(initialSeats));
 
-    // 11. Log out & log in as seeded Admin
-    await page.request.post('/api/v1/auth/logout');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await assertNoHorizontalOverflow(page, 'event-details-mobile');
+    await page.screenshot({
+      path: path.join(SCREENSHOT_DIR, 'event-details-mobile.png'),
+      fullPage: false,
+    });
+  });
+
+  test('admin event lifecycle (create, edit, add seats, archive) and mobile admin view', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+
     await page.goto('/auth');
     await page.getByLabel(/email address/i).fill(ADMIN_EMAIL);
     await page.getByLabel(/^password$/i).fill(ADMIN_PASSWORD);
     await page.getByRole('button', { name: /log in/i }).click();
     await expect(page).toHaveURL('/admin');
 
-    await page.goto('/admin');
     await expect(page.getByRole('heading', { name: /event management/i })).toBeVisible();
     await assertNoHorizontalOverflow(page, 'admin-desktop');
     await page.screenshot({
@@ -164,7 +198,7 @@ test.describe('EVENTLY Full-Stack E2E Journeys & Visual Verification', () => {
       fullPage: false,
     });
 
-    // 12. Admin Create Event
+    // Create event
     const createdTitle = `E2E Nocturne Gala ${Date.now()}`;
     await page.getByRole('button', { name: /create event/i }).first().click();
     await page.getByLabel(/event name/i).fill(createdTitle);
@@ -182,21 +216,21 @@ test.describe('EVENTLY Full-Stack E2E Journeys & Visual Verification', () => {
       .click();
     await expect(page.getByRole('link', { name: createdTitle })).toBeVisible();
 
-    // 13. Admin Edit Event
+    // Edit event metadata
     await page.getByRole('button', { name: `Edit ${createdTitle}` }).click();
     const updatedTitle = `${createdTitle} (Updated)`;
     await page.getByLabel(/event name/i).fill(updatedTitle);
     await page.getByRole('button', { name: /save changes/i }).click();
     await expect(page.getByRole('link', { name: updatedTitle })).toBeVisible();
 
-    // 14. Admin Add Seats
+    // Add seats atomically
     await page.getByRole('button', { name: `Add seats to ${updatedTitle}` }).click();
     await page.getByLabel(/additional seats/i).fill('30');
     await expect(page.getByText(/120 → 150/).first()).toBeVisible();
     await page.getByRole('button', { name: /confirm seat addition/i }).click();
     await expect(page.getByText('150 / 150').first()).toBeVisible();
 
-    // 15. Admin Archive eligible event
+    // Archive eligible event
     await page.getByRole('button', { name: `Archive ${updatedTitle}` }).click();
     await page
       .getByRole('alertdialog')
@@ -204,34 +238,12 @@ test.describe('EVENTLY Full-Stack E2E Journeys & Visual Verification', () => {
       .click();
     await expect(page.getByText('Archived').first()).toBeVisible();
 
-    // 16. Mobile Responsive Verification & Screenshots (390x844)
+    // Mobile admin verification (390x844)
     await page.setViewportSize({ width: 390, height: 844 });
-
-    await page.goto('/');
-    await expect(page.locator('article').first()).toBeVisible();
-    await assertNoHorizontalOverflow(page, 'home-mobile');
-    await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'home-mobile.png'), fullPage: false });
-
-    await page.goto(eventUrl);
-    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
-    await assertNoHorizontalOverflow(page, 'event-details-mobile');
-    await page.screenshot({
-      path: path.join(SCREENSHOT_DIR, 'event-details-mobile.png'),
-      fullPage: false,
-    });
-
-    await page.goto('/admin');
-    await expect(page.getByRole('heading', { name: /event management/i })).toBeVisible();
     await assertNoHorizontalOverflow(page, 'admin-mobile');
     await page.screenshot({
       path: path.join(SCREENSHOT_DIR, 'admin-mobile.png'),
       fullPage: false,
     });
-
-    // Verify zero console/runtime errors (ignoring any external image 403/network warnings if offline)
-    const fatalErrors = consoleErrors.filter(
-      (msg) => !msg.includes('Failed to load resource') && !msg.includes('ERR_NAME_NOT_RESOLVED'),
-    );
-    expect(fatalErrors, `Unexpected console errors: ${fatalErrors.join('; ')}`).toEqual([]);
   });
 });

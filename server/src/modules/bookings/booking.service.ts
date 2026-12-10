@@ -1,9 +1,6 @@
 import crypto from 'crypto';
 import mongoose from 'mongoose';
-import {
-  isUnknownTransactionCommitResult,
-  runInTransaction,
-} from '../../database/transaction';
+import { isUnknownTransactionCommitResult, runInTransaction } from '../../database/transaction';
 import {
   BadRequestError,
   ConflictError,

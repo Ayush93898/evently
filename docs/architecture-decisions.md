@@ -12,14 +12,18 @@
 - **Decision**: Store all monetary values as integer paise (`ticketPricePaise`, `ticketPriceAtBookingPaise`, `totalPricePaise`).
 - **Rationale**: Eliminates IEEE-754 floating-point rounding drift and ensures historical bookings remain accurate even if an admin edits the event's ticket price later.
 
-## ADR-004: MongoDB Replica-Set Transactions with Transient Conflict Retries
-- **Decision**: Wrap seat decrement + booking creation and booking cancellation + seat restoration inside MongoDB multi-document transactions (`runInTransaction`) with automatic retry on `WriteConflict` (code 112) and `TransientTransactionError`.
-- **Rationale**: Guarantees atomic all-or-nothing updates under high concurrency so `availableSeats` can never become negative and cancelled seats are restored exactly once.
+## ADR-004: Safe MongoDB Transaction Retries & Booking Idempotency
+- **Decision**: Centralize multi-document transactions in `server/src/database/transaction.ts` using `session.withTransaction` (`snapshot` read concern, `majority` write concern). Outer retries occur **only** on `TransientTransactionError` / `WriteConflict` (code `112`), never on `UnknownTransactionCommitResult`. Support optional `Idempotency-Key` on `POST /api/v1/events/:eventId/book` backed by a partial unique index on `{ userId, eventId, idempotencyKey }`.
+- **Rationale**: Re-running an entire booking callback on `UnknownTransactionCommitResult` risks double-booking if the original commit succeeded on the server. Combining driver-managed commit retries with client idempotency keys and read-only reconciliation guarantees at-most-once booking creation.
 
-## ADR-005: Pure-JS `bcryptjs` over Native `bcrypt`
+## ADR-005: Transactional Coordination of Event Archive & Date Updates
+- **Decision**: Execute `archiveEvent` and `updateEvent` (date changes) inside `runInTransaction`, mutating the `Event` document first (acquiring a WiredTiger write lock) and verifying zero confirmed bookings within the same transaction snapshot.
+- **Rationale**: Prevents TOCTOU and write-skew races between concurrent bookings and admin lifecycle mutations.
+
+## ADR-006: Fail-Closed Admin Seeder
+- **Decision**: `seedAdminFromEnv()` throws `AdminSeedConflictError` if `ADMIN_EMAIL` matches an existing normal `user` account, and remains idempotent only when the matching account is already an `admin`.
+- **Rationale**: Prevents accidental or malicious privilege escalation of a user-registered account without password verification.
+
+## ADR-007: Pure-JS `bcryptjs` over Native `bcrypt`
 - **Decision**: Use `bcryptjs` for password hashing instead of native C++ `bcrypt`.
-- **Rationale**: Uses standard bcrypt hashes with identical security semantics while avoiding native `node-gyp` / N-API binary mismatches across Linux containers and CI runners.
-
-## ADR-006: Soft-Archival (`deletedAt`) with Confirmed-Booking Conflict Guard
-- **Decision**: Never permanently delete events; soft-archive via `deletedAt`, and reject archive or date-change requests with `409 Conflict` when confirmed bookings exist.
-- **Rationale**: Preserves referential integrity for historical booking records and protects attendees from silent event deletion or date changes.
+- **Rationale**: Uses standard bcrypt hashes with identical security semantics while avoiding native N-API binary mismatches across Linux containers and CI runners.
