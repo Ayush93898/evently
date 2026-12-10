@@ -1,0 +1,60 @@
+import bcrypt from 'bcryptjs';
+import { env } from '../config/env';
+import { UserModel } from '../modules/auth/user.model';
+import { connectDatabase, disconnectDatabase } from './connect';
+
+export async function seedAdminFromEnv(): Promise<{ created: boolean; email: string }> {
+  const name = process.env.ADMIN_NAME?.trim();
+  const email = process.env.ADMIN_EMAIL?.trim().toLowerCase();
+  const password = process.env.ADMIN_PASSWORD;
+
+  if (!name || !email || !password) {
+    throw new Error(
+      'ADMIN_NAME, ADMIN_EMAIL, and ADMIN_PASSWORD environment variables are required to seed an admin account.',
+    );
+  }
+
+  if (password.length < 8) {
+    throw new Error('ADMIN_PASSWORD must be at least 8 characters long.');
+  }
+
+  const existing = await UserModel.findOne({ email });
+  if (existing) {
+    if (existing.role !== 'admin') {
+      existing.role = 'admin';
+      await existing.save();
+    }
+    return { created: false, email };
+  }
+
+  const passwordHash = await bcrypt.hash(password, 10);
+  await UserModel.create({
+    name,
+    email,
+    passwordHash,
+    role: 'admin',
+  });
+
+  return { created: true, email };
+}
+
+async function run(): Promise<void> {
+  await connectDatabase(env.MONGODB_URI);
+  try {
+    const result = await seedAdminFromEnv();
+    console.info(
+      result.created
+        ? `Admin account created: ${result.email}`
+        : `Admin account already exists (idempotent): ${result.email}`,
+    );
+  } finally {
+    await disconnectDatabase();
+  }
+}
+
+if (require.main === module) {
+  run().catch((err) => {
+    console.error('Admin seed failed:', err);
+    process.exit(1);
+  });
+}

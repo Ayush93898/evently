@@ -4,7 +4,9 @@ import express, { Express } from 'express';
 import fs from 'fs';
 import helmet from 'helmet';
 import path from 'path';
+import swaggerUi from 'swagger-ui-express';
 import { env } from './config/env';
+import { openApiSpec } from './config/swagger';
 import { csrfOriginProtection } from './middleware/csrfOrigin';
 import { errorHandler } from './middleware/errorHandler';
 import { requestIdMiddleware } from './middleware/requestId';
@@ -35,6 +37,12 @@ export function createApp(): Express {
   app.use(express.urlencoded({ extended: false }));
   app.use(cookieParser());
   app.use('/api', csrfOriginProtection);
+
+  // Swagger / OpenAPI Documentation
+  app.get('/api/docs.json', (_req, res) => {
+    res.json(openApiSpec);
+  });
+  app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(openApiSpec));
 
   app.use('/api/v1', apiV1Router);
 
