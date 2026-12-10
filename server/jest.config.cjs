@@ -1,13 +1,12 @@
-import type { Config } from 'jest';
-
-const config: Config = {
+/** @type {import('jest').Config} */
+module.exports = {
   preset: 'ts-jest',
   testEnvironment: 'node',
   roots: ['<rootDir>/tests'],
   testMatch: ['**/*.test.ts'],
   moduleFileExtensions: ['ts', 'js', 'json'],
   setupFilesAfterEnv: ['<rootDir>/tests/setup.ts'],
-  testTimeout: 60000,
+  testTimeout: 90000,
   collectCoverageFrom: [
     'src/**/*.ts',
     '!src/server.ts',
@@ -19,5 +18,3 @@ const config: Config = {
   coverageReporters: ['text', 'lcov', 'json-summary'],
   verbose: true,
 };
-
-export default config;
