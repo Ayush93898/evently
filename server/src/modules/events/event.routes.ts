@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { requireAdmin, requireAuth } from '../../middleware/auth';
+import { bookEventHandler } from '../bookings/booking.controller';
 import {
   addSeatsHandler,
   archiveEventHandler,
@@ -15,6 +16,9 @@ const router = Router();
 router.get('/search', listEventsHandler);
 router.get('/', listEventsHandler);
 router.get('/:id', getEventHandler);
+
+// Authenticated ticket booking
+router.post('/:eventId/book', requireAuth, bookEventHandler);
 
 // Admin-protected event management endpoints
 router.post('/', requireAuth, requireAdmin, createEventHandler);
