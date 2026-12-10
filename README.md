@@ -6,7 +6,7 @@
 
 ## Key Features
 - **Midnight Editorial UI**: Deep charcoal surfaces (`#111318`–`#282A2F`), electric violet (`#7C3AED`, `#D2BBFF`), restrained cyan (`#4CD7F6`), Space Grotesk / Inter / Space Mono typography, `tabular-nums`, and responsive layouts verified at `1440×900` and `390×844`.
-- **Secure Authentication & Fail-Closed Admin Seeding**: `bcryptjs` password hashing, `HttpOnly` JWT cookies (`SameSite=Lax`, `Secure` in production — never `localStorage`), CSRF Origin validation, Helmet, and rate limiting. Public sign-ups always receive `role: 'user'`; admins are provisioned via an environment-driven seeder that stays idempotent for existing admins and refuses to promote existing normal users (`AdminSeedConflictError`).
+- **Secure Authentication & Fail-Closed Admin Seeding**: `bcryptjs` password hashing, `HttpOnly` JWT cookies (`SameSite=Lax`, `Secure` in production — never `localStorage`), CSRF Origin validation, Helmet, and rate limiting. Public sign-ups always receive `role: 'user'`; admins are provisioned via an environment-driven seeder that requires a strong non-placeholder password, stays idempotent for existing admins, and refuses to promote existing normal users (`AdminSeedConflictError`).
 - **Transactional Ticket Booking, Idempotency & Concurrency Safety**: MongoDB replica-set multi-document transactions (`session.withTransaction` with `snapshot` read concern and `majority` write concern) retry only on retryable `TransientTransactionError` / `WriteConflict` (never blindly re-running on `UnknownTransactionCommitResult`). End-to-end `Idempotency-Key` support (React frontend header + partial unique MongoDB index + post-commit reconciliation) guarantees at-most-once booking creation and atomic cancellation.
 - **Transactional Event Lifecycle Coordination**: `archiveEvent` and `updateEvent` (date changes) run inside MongoDB transactions that acquire a write lock on the `Event` document and verify zero confirmed bookings atomically, preventing concurrent booking vs. archive/date-change races.
 - **Integer Paise Pricing & Booking Snapshots**: All prices are stored as integer paise (`ticketPricePaise`), totals are computed strictly on the server, and bookings snapshot `ticketPriceAtBookingPaise` so historical receipts remain immutable.
@@ -47,11 +47,18 @@ Copy `.env.example` to `.env` at the monorepo root (`server/src/config/env.ts` r
 ```bash
 cp .env.example .env
 ```
+
+**Important — Configure Unique Secrets Before Starting:**
+`.env.example` intentionally leaves `JWT_SECRET=` and `ADMIN_PASSWORD=` **blank** so the application and admin seeder cannot accidentally run with known sample credentials. Before starting the server or running `seed:admin`, open `.env` and set both values:
+```bash
+# Generate a unique 64-character hex JWT secret
+openssl rand -hex 32
+```
 Required variables:
 - `MONGODB_URI`: MongoDB replica-set connection string (replica set required for ACID transactions)
-- `JWT_SECRET`: Strong secret (minimum 32 characters in production)
+- `JWT_SECRET`: Unique cryptographically random secret (minimum 32 characters required in production; recognizable placeholder strings such as `replace-with` / `change-me` and development-only fallbacks are rejected in production)
 - `CLIENT_ORIGIN`: Allowed frontend origin (e.g., `http://localhost:5173` in dev or your Render URL in prod)
-- `ADMIN_NAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`: Used only by the environment-driven admin seeder (`npm run seed:admin --workspace=server`)
+- `ADMIN_NAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`: Used only by the environment-driven admin seeder (`npm run seed:admin --workspace=server`). `ADMIN_PASSWORD` must be a unique strong password (at least 12 characters including uppercase, lowercase, number, and special character; placeholder and weak default passwords are rejected).
 
 ### 3. Install, Seed & Run
 ```bash
@@ -60,7 +67,7 @@ npm ci
 # Start local MongoDB replica set (optional if using MongoDB Atlas)
 docker compose up -d
 
-# Seed admin (from root .env) and sample Indian events (both idempotent)
+# Seed admin (from root .env after setting ADMIN_PASSWORD) and sample Indian events (both idempotent)
 npm run seed:admin --workspace=server
 npm run seed:events --workspace=server
 
@@ -77,7 +84,7 @@ All test suites run self-contained (backend & E2E suites spin up an isolated `Mo
 npm run format:check          # Prettier formatting check
 npm run lint                  # ESLint across client and server
 npm run typecheck             # Strict tsc --noEmit for client and server
-npm run test:server:coverage  # 37 Jest + Supertest + real concurrency tests (91.19% Stmts / 92.39% Lines)
+npm run test:server:coverage  # 39 Jest + Supertest + real concurrency tests (91.37% Stmts / 92.54% Lines)
 npm run test:client           # 15 Vitest + React Testing Library tests
 npm run build                 # Production client (Vite) + server (tsc) build
 npm run test:e2e              # 4 isolated Playwright E2E tests (all 16 user/admin journeys + 10 screenshots)
@@ -90,7 +97,7 @@ EVENTLY is configured for **single-origin deployment** on Render:
 2. Create a Render Web Service pointing to this repository:
    - **Build Command**: `npm ci && npm run build`
    - **Start Command**: `npm start --workspace=server`
-3. Configure environment variables (`NODE_ENV=production`, `MONGODB_URI`, `JWT_SECRET`, `CLIENT_ORIGIN=https://<your-render-service>.onrender.com`, `ADMIN_NAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`).
+3. Configure environment variables (`NODE_ENV=production`, `MONGODB_URI`, a freshly generated 32+ char `JWT_SECRET`, `CLIENT_ORIGIN=https://<your-render-service>.onrender.com`, `ADMIN_NAME`, `ADMIN_EMAIL`, and a unique strong `ADMIN_PASSWORD`).
 4. Run the idempotent seeders once via Render Shell (`npm run seed:admin --workspace=server && npm run seed:events --workspace=server`).
 
 ## Documentation Index

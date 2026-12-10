@@ -1,7 +1,7 @@
 import mongoose from 'mongoose';
 import request from 'supertest';
 import { app } from '../../src/app';
-import { loadEnv } from '../../src/config/env';
+import { DEV_ONLY_JWT_SECRET, loadEnv } from '../../src/config/env';
 import {
   createAuthenticatedAdmin,
   createAuthenticatedUser,
@@ -26,18 +26,66 @@ describe('System, Validation, Swagger & Edge Cases', () => {
   it('validates environment configuration strictly', () => {
     expect(() =>
       loadEnv({ NODE_ENV: 'production', JWT_SECRET: 'short' } as unknown as NodeJS.ProcessEnv),
-    ).toThrow();
+    ).toThrow(/at least 32 characters in production|at least 16 characters/);
 
-    expect(() =>
-      loadEnv({ NODE_ENV: 'invalid' } as unknown as NodeJS.ProcessEnv),
-    ).toThrow();
+    expect(() => loadEnv({ NODE_ENV: 'invalid' } as unknown as NodeJS.ProcessEnv)).toThrow();
 
-    const ok = loadEnv({
+    // Development default is preserved when JWT_SECRET is omitted
+    const devDefault = loadEnv({
       NODE_ENV: 'development',
       PORT: '5000',
-      JWT_SECRET: 'a-very-strong-secret-key-with-32-chars',
     } as unknown as NodeJS.ProcessEnv);
-    expect(ok.PORT).toBe(5000);
+    expect(devDefault.PORT).toBe(5000);
+    expect(devDefault.JWT_SECRET).toBe(DEV_ONLY_JWT_SECRET);
+
+    // Blank JWT_SECRET (e.g. unedited .env.example) is rejected
+    expect(() =>
+      loadEnv({ NODE_ENV: 'development', JWT_SECRET: '' } as unknown as NodeJS.ProcessEnv),
+    ).toThrow(/JWT_SECRET/);
+  });
+
+  it('rejects placeholder and development-only JWT secrets in production and accepts a valid secret', () => {
+    // Rejects example placeholder
+    expect(() =>
+      loadEnv({
+        NODE_ENV: 'production',
+        JWT_SECRET: 'replace-with-a-strong-random-32-char-minimum-secret',
+      } as unknown as NodeJS.ProcessEnv),
+    ).toThrow(/placeholder or development-only/i);
+
+    // Rejects change-me placeholder
+    expect(() =>
+      loadEnv({
+        NODE_ENV: 'production',
+        JWT_SECRET: 'change-me-to-a-unique-production-jwt-secret-1234',
+      } as unknown as NodeJS.ProcessEnv),
+    ).toThrow(/placeholder or development-only/i);
+
+    // Rejects explicit development-only fallback
+    expect(() =>
+      loadEnv({
+        NODE_ENV: 'production',
+        JWT_SECRET: DEV_ONLY_JWT_SECRET,
+      } as unknown as NodeJS.ProcessEnv),
+    ).toThrow(/placeholder or development-only/i);
+
+    // Rejects omitted JWT_SECRET in production
+    expect(() =>
+      loadEnv({
+        NODE_ENV: 'production',
+      } as unknown as NodeJS.ProcessEnv),
+    ).toThrow(/explicitly set to at least 32 characters/i);
+
+    // Accepts a genuinely strong random production JWT secret
+    const validProdSecret = '9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a3928';
+    const prodEnv = loadEnv({
+      NODE_ENV: 'production',
+      JWT_SECRET: validProdSecret,
+      MONGODB_URI: 'mongodb+srv://prod:pass@cluster.example.net/evently',
+      CLIENT_ORIGIN: 'https://evently.example.com',
+    } as unknown as NodeJS.ProcessEnv);
+    expect(prodEnv.NODE_ENV).toBe('production');
+    expect(prodEnv.JWT_SECRET).toBe(validProdSecret);
   });
 
   it('handles date range, venue filters, admin listing with archived events, and 404/400 booking edge cases', async () => {
@@ -87,7 +135,9 @@ describe('System, Validation, Swagger & Edge Cases', () => {
     // Invalid IDs & missing resources
     const fakeId = new mongoose.Types.ObjectId().toString();
     expect((await request(app).get(`/api/v1/events/${fakeId}`)).status).toBe(404);
-    expect((await user.post(`/api/v1/events/${fakeId}/book`).send({ tickets: 1 })).status).toBe(404);
+    expect((await user.post(`/api/v1/events/${fakeId}/book`).send({ tickets: 1 })).status).toBe(
+      404,
+    );
     expect((await user.post('/api/v1/events/bad-id/book').send({ tickets: 1 })).status).toBe(400);
     expect((await user.get('/api/v1/bookings/bad-id')).status).toBe(400);
     expect((await user.get(`/api/v1/bookings/${fakeId}`)).status).toBe(404);

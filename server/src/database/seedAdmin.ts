@@ -1,7 +1,20 @@
 import bcrypt from 'bcryptjs';
-import { env } from '../config/env';
+import { env, isPlaceholderSecret } from '../config/env';
 import { UserModel } from '../modules/auth/user.model';
 import { connectDatabase, disconnectDatabase } from './connect';
+
+const COMMON_WEAK_PASSWORDS = new Set([
+  'password',
+  'password123',
+  'password123!',
+  'admin',
+  'admin123',
+  'admin123!',
+  'admin@123',
+  'qwerty123!',
+  'letmein123!',
+  '123456789012',
+]);
 
 export class AdminSeedConflictError extends Error {
   constructor(email: string) {
@@ -10,6 +23,27 @@ export class AdminSeedConflictError extends Error {
     );
     this.name = 'AdminSeedConflictError';
     Object.setPrototypeOf(this, AdminSeedConflictError.prototype);
+  }
+}
+
+export function validateAdminPassword(password: string): void {
+  const trimmed = password.trim();
+  if (isPlaceholderSecret(trimmed) || COMMON_WEAK_PASSWORDS.has(trimmed.toLowerCase())) {
+    throw new Error(
+      'ADMIN_PASSWORD cannot use a placeholder or weak default value. Configure a unique strong password.',
+    );
+  }
+
+  const hasMinLength = password.length >= 12;
+  const hasUpper = /[A-Z]/.test(password);
+  const hasLower = /[a-z]/.test(password);
+  const hasDigit = /[0-9]/.test(password);
+  const hasSpecial = /[^A-Za-z0-9]/.test(password);
+
+  if (!hasMinLength || !hasUpper || !hasLower || !hasDigit || !hasSpecial) {
+    throw new Error(
+      'ADMIN_PASSWORD must be at least 12 characters long and include uppercase, lowercase, number, and special characters.',
+    );
   }
 }
 
@@ -24,9 +58,7 @@ export async function seedAdminFromEnv(): Promise<{ created: boolean; email: str
     );
   }
 
-  if (password.length < 8) {
-    throw new Error('ADMIN_PASSWORD must be at least 8 characters long.');
-  }
+  validateAdminPassword(password);
 
   const existing = await UserModel.findOne({ email });
   if (existing) {

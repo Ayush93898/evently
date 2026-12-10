@@ -15,7 +15,7 @@ describe('Admin Seeder Security & Idempotency (seedAdminFromEnv)', () => {
     process.env.ADMIN_PASSWORD = originalEnv.ADMIN_PASSWORD;
   });
 
-  it('fails clearly when required environment variables are missing or password is too short', async () => {
+  it('fails clearly when required environment variables are missing or password is too weak', async () => {
     delete process.env.ADMIN_NAME;
     delete process.env.ADMIN_EMAIL;
     delete process.env.ADMIN_PASSWORD;
@@ -26,10 +26,35 @@ describe('Admin Seeder Security & Idempotency (seedAdminFromEnv)', () => {
     process.env.ADMIN_EMAIL = 'ops@evently.in';
     process.env.ADMIN_PASSWORD = 'short';
 
-    await expect(seedAdminFromEnv()).rejects.toThrow(/at least 8 characters/);
+    await expect(seedAdminFromEnv()).rejects.toThrow(/at least 12 characters/);
+
+    // Long enough, but missing required character classes (no uppercase/digit/symbol)
+    process.env.ADMIN_PASSWORD = 'alllowercasepassword';
+    await expect(seedAdminFromEnv()).rejects.toThrow(/uppercase, lowercase, number, and special/);
   });
 
-  it('creates an admin account on first execution with hashed password', async () => {
+  it('rejects recognizable placeholder admin passwords', async () => {
+    process.env.ADMIN_NAME = 'Ops Admin';
+    process.env.ADMIN_EMAIL = 'placeholder.check@evently.in';
+
+    const placeholders = [
+      'replace-with-strong-admin-password',
+      'Replace-With-Admin!2027',
+      'Change-Me-Admin!2027',
+      'Placeholder-Admin!2027',
+      'Password123!',
+    ];
+
+    for (const candidate of placeholders) {
+      process.env.ADMIN_PASSWORD = candidate;
+      await expect(seedAdminFromEnv()).rejects.toThrow(/placeholder or weak default/i);
+    }
+
+    const created = await UserModel.findOne({ email: 'placeholder.check@evently.in' });
+    expect(created).toBeNull();
+  });
+
+  it('creates an admin account on first execution with a properly configured strong password', async () => {
     process.env.ADMIN_NAME = 'Evently Admin';
     process.env.ADMIN_EMAIL = 'Admin.Seed@Evently.IN';
     process.env.ADMIN_PASSWORD = 'StrongAdminPassword!1';
@@ -37,7 +62,9 @@ describe('Admin Seeder Security & Idempotency (seedAdminFromEnv)', () => {
     const result = await seedAdminFromEnv();
     expect(result).toEqual({ created: true, email: 'admin.seed@evently.in' });
 
-    const adminDoc = await UserModel.findOne({ email: 'admin.seed@evently.in' }).select('+passwordHash');
+    const adminDoc = await UserModel.findOne({ email: 'admin.seed@evently.in' }).select(
+      '+passwordHash',
+    );
     expect(adminDoc).not.toBeNull();
     expect(adminDoc?.role).toBe('admin');
     expect(adminDoc?.passwordHash).not.toBe('StrongAdminPassword!1');
@@ -51,14 +78,18 @@ describe('Admin Seeder Security & Idempotency (seedAdminFromEnv)', () => {
 
     const first = await seedAdminFromEnv();
     expect(first).toEqual({ created: true, email: 'existing.admin@evently.in' });
-    const initialDoc = await UserModel.findOne({ email: 'existing.admin@evently.in' }).select('+passwordHash');
+    const initialDoc = await UserModel.findOne({ email: 'existing.admin@evently.in' }).select(
+      '+passwordHash',
+    );
 
     const second = await seedAdminFromEnv();
     expect(second).toEqual({ created: false, email: 'existing.admin@evently.in' });
 
     const count = await UserModel.countDocuments({ email: 'existing.admin@evently.in' });
     expect(count).toBe(1);
-    const afterDoc = await UserModel.findOne({ email: 'existing.admin@evently.in' }).select('+passwordHash');
+    const afterDoc = await UserModel.findOne({ email: 'existing.admin@evently.in' }).select(
+      '+passwordHash',
+    );
     expect(afterDoc?.passwordHash).toBe(initialDoc?.passwordHash);
     expect(afterDoc?.role).toBe('admin');
   });
@@ -79,7 +110,9 @@ describe('Admin Seeder Security & Idempotency (seedAdminFromEnv)', () => {
     await expect(seedAdminFromEnv()).rejects.toThrow(AdminSeedConflictError);
     await expect(seedAdminFromEnv()).rejects.toThrow(/already belongs to a non-admin user/);
 
-    const userDoc = await UserModel.findOne({ email: 'regular.user@evently.in' }).select('+passwordHash');
+    const userDoc = await UserModel.findOne({ email: 'regular.user@evently.in' }).select(
+      '+passwordHash',
+    );
     expect(userDoc?.role).toBe('user');
     expect(userDoc?.passwordHash).toBe(userHash);
   });
