@@ -126,7 +126,9 @@ describe('EventCard, EventDetailsPage & BookingConfirmationPage', () => {
       '/events/ev-1',
     );
 
-    expect(await screen.findByText(/all 500 seats for this event have been booked/i)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/all 500 seats for this event have been booked/i),
+    ).toBeInTheDocument();
   });
 
   it('increments ticket quantity, calculates total, and surfaces insufficient seat error', async () => {
@@ -167,6 +169,93 @@ describe('EventCard, EventDetailsPage & BookingConfirmationPage', () => {
     await waitFor(() => {
       expect(screen.getByRole('alert')).toHaveTextContent('Only 1 seat remaining.');
     });
+  });
+
+  it('reuses the same Idempotency-Key on retry after AMBIGUOUS_COMMIT_RESULT and rotates key when quantity changes', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(AuthContextModule, 'useAuth').mockReturnValue({
+      user: {
+        id: 'u-1',
+        name: 'Aarav',
+        email: 'aarav@example.com',
+        role: 'user',
+        createdAt: '',
+        updatedAt: '',
+      },
+      isLoading: false,
+      isAuthenticated: true,
+      isAdmin: false,
+      login: vi.fn(),
+      register: vi.fn(),
+      logout: vi.fn(),
+    });
+    vi.spyOn(eventsApi, 'fetchEventById').mockResolvedValue(sampleEvent);
+
+    const createSpy = vi
+      .spyOn(bookingsApi, 'createBookingRequest')
+      .mockRejectedValueOnce(
+        new ApiClientError(503, 'AMBIGUOUS_COMMIT_RESULT', 'Commit outcome unknown.'),
+      )
+      .mockRejectedValueOnce(new Error('Network down'))
+      .mockResolvedValueOnce(sampleBooking);
+
+    renderWithProviders(
+      <Routes>
+        <Route path="/events/:id" element={<EventDetailsPage />} />
+        <Route path="/bookings/:bookingId/confirmation" element={<div>Confirmed Route</div>} />
+      </Routes>,
+      '/events/ev-1',
+    );
+
+    expect(await screen.findByText('Midnight Symphony Live')).toBeInTheDocument();
+
+    // 1. Initial attempt -> receives AMBIGUOUS_COMMIT_RESULT
+    await user.click(screen.getByRole('button', { name: /confirm booking/i }));
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(/check my bookings/i);
+    });
+    expect(screen.getByRole('link', { name: /check my bookings/i })).toHaveAttribute(
+      'href',
+      '/bookings',
+    );
+
+    // 2. Retry same booking intent -> must reuse the EXACT same Idempotency-Key
+    await user.click(screen.getByRole('button', { name: /retry booking/i }));
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(/network interruption/i);
+    });
+
+    const firstKey = createSpy.mock.calls[0][2];
+    const retryKey = createSpy.mock.calls[1][2];
+    expect(firstKey).toMatch(/^bk_/);
+    expect(retryKey).toBe(firstKey);
+
+    // 3. Change ticket quantity -> must generate a NEW Idempotency-Key
+    await user.click(screen.getByRole('button', { name: /increase tickets/i }));
+    await user.click(screen.getByRole('button', { name: /confirm booking/i }));
+    await waitFor(() => {
+      expect(screen.getByText('Confirmed Route')).toBeInTheDocument();
+    });
+
+    const thirdKey = createSpy.mock.calls[2][2];
+    expect(thirdKey).toMatch(/^bk_/);
+    expect(thirdKey).not.toBe(firstKey);
+    expect(createSpy.mock.calls[2][1]).toBe(2);
+  });
+
+  it('sends Idempotency-Key header in createBookingRequest', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify({ success: true, data: { booking: sampleBooking } }), {
+        status: 201,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    await bookingsApi.createBookingRequest('ev-1', 2, 'bk_test_header_key_123');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [, init] = fetchMock.mock.calls[0];
+    const headers = init?.headers as Headers;
+    expect(headers.get('Idempotency-Key')).toBe('bk_test_header_key_123');
   });
 
   it('renders BookingConfirmationPage with persisted booking reference and price snapshot', async () => {

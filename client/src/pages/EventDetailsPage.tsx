@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -17,12 +17,18 @@ import {
   Users,
 } from 'lucide-react';
 import { fetchEventById } from '../services/eventsApi';
-import { createBookingRequest } from '../services/bookingsApi';
+import { createBookingRequest, generateBookingIdempotencyKey } from '../services/bookingsApi';
 import { ApiClientError } from '../services/apiClient';
 import { useAuth } from '../features/auth/AuthContext';
 import { EventImage } from '../components/EventImage';
 import { ErrorState } from '../components/ErrorState';
 import { CATEGORY_LABELS, formatEventDate, formatInrFromPaise, isPastDate } from '../utils/format';
+
+interface BookingIntent {
+  eventId: string;
+  tickets: number;
+  key: string;
+}
 
 export function EventDetailsPage() {
   const { id } = useParams<{ id: string }>();
@@ -33,6 +39,24 @@ export function EventDetailsPage() {
 
   const [tickets, setTickets] = useState(1);
   const [bookingError, setBookingError] = useState<{ code: string; message: string } | null>(null);
+  const bookingIntentRef = useRef<BookingIntent | null>(null);
+
+  // Reset booking intent when navigating to a different event
+  useEffect(() => {
+    bookingIntentRef.current = null;
+    setBookingError(null);
+    setTickets(1);
+  }, [id]);
+
+  function getOrCreateBookingIntentKey(eventId: string, ticketCount: number): string {
+    const existing = bookingIntentRef.current;
+    if (existing && existing.eventId === eventId && existing.tickets === ticketCount) {
+      return existing.key;
+    }
+    const nextKey = generateBookingIdempotencyKey();
+    bookingIntentRef.current = { eventId, tickets: ticketCount, key: nextKey };
+    return nextKey;
+  }
 
   const eventQuery = useQuery({
     queryKey: ['event', id],
@@ -42,8 +66,10 @@ export function EventDetailsPage() {
   });
 
   const bookMutation = useMutation({
-    mutationFn: (count: number) => createBookingRequest(id!, count),
+    mutationFn: ({ count, idempotencyKey }: { count: number; idempotencyKey: string }) =>
+      createBookingRequest(id!, count, idempotencyKey),
     onSuccess: (booking) => {
+      bookingIntentRef.current = null;
       setBookingError(null);
       queryClient.invalidateQueries({ queryKey: ['event', id] });
       queryClient.invalidateQueries({ queryKey: ['events'] });
@@ -53,14 +79,26 @@ export function EventDetailsPage() {
     },
     onError: (err) => {
       if (err instanceof ApiClientError) {
-        setBookingError({ code: err.code, message: err.message });
+        if (err.code === 'AMBIGUOUS_COMMIT_RESULT') {
+          setBookingError({
+            code: err.code,
+            message:
+              'We could not confirm whether your booking completed. Check My Bookings first, or click retry to safely reuse the same booking key without double-booking.',
+          });
+          return;
+        }
+
+        // Non-retryable terminal errors clear the intent only if the user must change inputs
         if (err.code === 'INSUFFICIENT_SEATS' || err.status === 409) {
           queryClient.invalidateQueries({ queryKey: ['event', id] });
         }
+
+        setBookingError({ code: err.code, message: err.message });
       } else {
         setBookingError({
-          code: 'BOOKING_FAILED',
-          message: 'Unable to complete booking right now. Please try again.',
+          code: 'NETWORK_ERROR',
+          message:
+            'Network interruption while booking. You can safely retry using the same booking key without being charged twice.',
         });
       }
     },
@@ -125,6 +163,17 @@ export function EventDetailsPage() {
       : 0;
 
   const loginRedirect = `/auth?redirect=${encodeURIComponent(location.pathname)}`;
+
+  function handleTicketChange(nextTickets: number) {
+    bookingIntentRef.current = null;
+    setBookingError(null);
+    setTickets(nextTickets);
+  }
+
+  function handleConfirmBooking() {
+    const idempotencyKey = getOrCreateBookingIntentKey(id!, effectiveTickets);
+    bookMutation.mutate({ count: effectiveTickets, idempotencyKey });
+  }
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-8">
@@ -352,7 +401,7 @@ export function EventDetailsPage() {
                 </Link>
               </div>
             ) : (
-              /* State 5: Available & Authenticated (with Insufficient Seats / Booking Failure handling) */
+              /* State 5: Available & Authenticated (with Insufficient Seats / Ambiguous Commit / Failure handling) */
               <div className="space-y-5">
                 {bookingError && (
                   <div
@@ -360,13 +409,23 @@ export function EventDetailsPage() {
                     className="rounded-lg bg-error-container/40 border border-error/50 p-3.5 flex items-start gap-2.5 text-on-error-container"
                   >
                     <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-                    <div className="space-y-1 text-body-sm">
+                    <div className="space-y-1.5 text-body-sm">
                       <p className="font-medium">
                         {bookingError.code === 'INSUFFICIENT_SEATS'
                           ? 'Insufficient seats remaining'
-                          : 'Booking could not be completed'}
+                          : bookingError.code === 'AMBIGUOUS_COMMIT_RESULT'
+                            ? 'Booking confirmation pending'
+                            : 'Booking could not be completed'}
                       </p>
                       <p className="opacity-90">{bookingError.message}</p>
+                      {bookingError.code === 'AMBIGUOUS_COMMIT_RESULT' && (
+                        <Link
+                          to="/bookings"
+                          className="inline-flex items-center font-medium underline underline-offset-2 text-on-error-container"
+                        >
+                          Check My Bookings
+                        </Link>
+                      )}
                     </div>
                   </div>
                 )}
@@ -388,10 +447,7 @@ export function EventDetailsPage() {
                       type="button"
                       aria-label="Decrease tickets"
                       disabled={effectiveTickets <= 1 || bookMutation.isPending}
-                      onClick={() => {
-                        setBookingError(null);
-                        setTickets((t) => Math.max(1, t - 1));
-                      }}
+                      onClick={() => handleTicketChange(Math.max(1, tickets - 1))}
                       className="w-10 h-10 rounded-md bg-surface-container-high text-on-surface flex items-center justify-center hover:bg-surface-container-highest disabled:opacity-40 transition-colors"
                     >
                       <Minus className="w-4 h-4" aria-hidden="true" />
@@ -407,10 +463,7 @@ export function EventDetailsPage() {
                       type="button"
                       aria-label="Increase tickets"
                       disabled={effectiveTickets >= maxSelectable || bookMutation.isPending}
-                      onClick={() => {
-                        setBookingError(null);
-                        setTickets((t) => Math.min(maxSelectable, t + 1));
-                      }}
+                      onClick={() => handleTicketChange(Math.min(maxSelectable, tickets + 1))}
                       className="w-10 h-10 rounded-md bg-surface-container-high text-on-surface flex items-center justify-center hover:bg-surface-container-highest disabled:opacity-40 transition-colors"
                     >
                       <Plus className="w-4 h-4" aria-hidden="true" />
@@ -443,7 +496,7 @@ export function EventDetailsPage() {
                 <button
                   type="button"
                   disabled={bookMutation.isPending || authLoading}
-                  onClick={() => bookMutation.mutate(effectiveTickets)}
+                  onClick={handleConfirmBooking}
                   className="w-full py-3 px-5 rounded-lg bg-primary-container text-on-primary-container font-medium text-body-md hover:bg-primary-container/90 disabled:opacity-60 transition-colors flex items-center justify-center gap-2"
                 >
                   {bookMutation.isPending ? (
@@ -454,7 +507,10 @@ export function EventDetailsPage() {
                   ) : (
                     <>
                       <Ticket className="w-4 h-4" aria-hidden="true" />
-                      Confirm booking · {formatInrFromPaise(totalPricePaise)}
+                      {bookingError?.code === 'AMBIGUOUS_COMMIT_RESULT' ||
+                      bookingError?.code === 'NETWORK_ERROR'
+                        ? `Retry booking · ${formatInrFromPaise(totalPricePaise)}`
+                        : `Confirm booking · ${formatInrFromPaise(totalPricePaise)}`}
                     </>
                   )}
                 </button>

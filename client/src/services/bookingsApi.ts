@@ -1,9 +1,27 @@
 import { BookingItem } from '../types/api';
 import { apiRequest } from './apiClient';
 
-export async function createBookingRequest(eventId: string, tickets: number): Promise<BookingItem> {
+export function generateBookingIdempotencyKey(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `bk_${crypto.randomUUID()}`;
+  }
+  const randomPart = Math.random().toString(36).slice(2, 12);
+  return `bk_${Date.now()}_${randomPart}`;
+}
+
+export async function createBookingRequest(
+  eventId: string,
+  tickets: number,
+  idempotencyKey?: string,
+): Promise<BookingItem> {
+  const headers: Record<string, string> = {};
+  if (idempotencyKey) {
+    headers['Idempotency-Key'] = idempotencyKey;
+  }
+
   const res = await apiRequest<{ booking: BookingItem }>(`/events/${eventId}/book`, {
     method: 'POST',
+    headers,
     body: JSON.stringify({ tickets }),
   });
   return res.data.booking;
