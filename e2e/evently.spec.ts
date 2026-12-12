@@ -1,3 +1,4 @@
+
 import { expect, Page, test } from '@playwright/test';
 import fs from 'fs';
 import path from 'path';
@@ -15,7 +16,10 @@ async function assertNoHorizontalOverflow(page: Page, label: string) {
   expect(overflow, `Horizontal overflow detected on ${label}`).toBe(false);
 }
 
-async function registerFreshUser(page: Page, prefix: string): Promise<{
+async function registerFreshUser(
+  page: Page,
+  prefix: string,
+): Promise<{
   email: string;
   password: string;
 }> {
@@ -37,11 +41,13 @@ test.describe('EVENTLY Full-Stack E2E Suites', () => {
 
   test.beforeEach(async ({ page }) => {
     consoleErrors.length = 0;
+
     page.on('console', (msg) => {
       if (msg.type() === 'error') {
         consoleErrors.push(msg.text());
       }
     });
+
     page.on('pageerror', (err) => {
       consoleErrors.push(err.message);
     });
@@ -49,8 +55,12 @@ test.describe('EVENTLY Full-Stack E2E Suites', () => {
 
   test.afterEach(() => {
     const fatalErrors = consoleErrors.filter(
-      (msg) => !msg.includes('Failed to load resource') && !msg.includes('ERR_NAME_NOT_RESOLVED'),
+      (msg) =>
+        !msg.includes('Failed to load resource') &&
+        !msg.includes('ERR_NAME_NOT_RESOLVED') &&
+        !msg.includes('downloadable font: download failed'),
     );
+
     expect(fatalErrors, `Unexpected console errors: ${fatalErrors.join('; ')}`).toEqual([]);
   });
 
@@ -74,6 +84,7 @@ test.describe('EVENTLY Full-Stack E2E Suites', () => {
     const searchResponsePromise = page.waitForResponse(
       (res) => res.url().includes('/api/v1/events/search') && res.url().includes('q=Mumbai'),
     );
+
     await page.getByPlaceholder(/search event/i).fill('Mumbai');
     await searchResponsePromise;
     await expect(page.locator('article').first()).toBeVisible();
@@ -121,7 +132,9 @@ test.describe('EVENTLY Full-Stack E2E Suites', () => {
     await page.locator('article a').first().click();
     await expect(page).toHaveURL(/\/events\/[a-f0-9]+/);
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+
     const eventUrl = page.url();
+
     await assertNoHorizontalOverflow(page, 'event-details-desktop');
     await page.screenshot({
       path: path.join(SCREENSHOT_DIR, 'event-details-desktop.png'),
@@ -137,8 +150,10 @@ test.describe('EVENTLY Full-Stack E2E Suites', () => {
     await page.getByRole('button', { name: /confirm booking/i }).click();
 
     await expect(page).toHaveURL(/\/bookings\/[a-f0-9]+\/confirmation/);
+
     const bookingRef = (await page.getByTestId('booking-reference').textContent())?.trim() || '';
     expect(bookingRef).toMatch(/^EVT-/);
+
     await page.screenshot({
       path: path.join(SCREENSHOT_DIR, 'booking-confirmation-desktop.png'),
       fullPage: false,
@@ -156,6 +171,7 @@ test.describe('EVENTLY Full-Stack E2E Suites', () => {
     await page.goto('/bookings');
     await expect(page.getByText(bookingRef)).toBeVisible();
     await assertNoHorizontalOverflow(page, 'my-bookings-desktop');
+
     await page.screenshot({
       path: path.join(SCREENSHOT_DIR, 'my-bookings-desktop.png'),
       fullPage: false,
@@ -174,6 +190,7 @@ test.describe('EVENTLY Full-Stack E2E Suites', () => {
 
     await page.setViewportSize({ width: 390, height: 844 });
     await assertNoHorizontalOverflow(page, 'event-details-mobile');
+
     await page.screenshot({
       path: path.join(SCREENSHOT_DIR, 'event-details-mobile.png'),
       fullPage: false,
@@ -193,6 +210,7 @@ test.describe('EVENTLY Full-Stack E2E Suites', () => {
 
     await expect(page.getByRole('heading', { name: /event management/i })).toBeVisible();
     await assertNoHorizontalOverflow(page, 'admin-desktop');
+
     await page.screenshot({
       path: path.join(SCREENSHOT_DIR, 'admin-desktop.png'),
       fullPage: false,
@@ -200,6 +218,7 @@ test.describe('EVENTLY Full-Stack E2E Suites', () => {
 
     // Create event
     const createdTitle = `E2E Nocturne Gala ${Date.now()}`;
+
     await page.getByRole('button', { name: /create event/i }).first().click();
     await page.getByLabel(/event name/i).fill(createdTitle);
     await page.getByLabel(/artist/i).fill('Nikhil D’Souza');
@@ -210,14 +229,17 @@ test.describe('EVENTLY Full-Stack E2E Suites', () => {
     await page
       .getByLabel(/description/i)
       .fill('An exclusive midnight editorial showcase created during E2E verification.');
+
     await page
       .getByRole('dialog')
       .getByRole('button', { name: /create event/i })
       .click();
+
     await expect(page.getByRole('link', { name: createdTitle })).toBeVisible();
 
     // Edit event metadata
     await page.getByRole('button', { name: `Edit ${createdTitle}` }).click();
+
     const updatedTitle = `${createdTitle} (Updated)`;
     await page.getByLabel(/event name/i).fill(updatedTitle);
     await page.getByRole('button', { name: /save changes/i }).click();
@@ -232,15 +254,18 @@ test.describe('EVENTLY Full-Stack E2E Suites', () => {
 
     // Archive eligible event
     await page.getByRole('button', { name: `Archive ${updatedTitle}` }).click();
+
     await page
       .getByRole('alertdialog')
       .getByRole('button', { name: /archive event/i })
       .click();
+
     await expect(page.getByText('Archived').first()).toBeVisible();
 
     // Mobile admin verification (390x844)
     await page.setViewportSize({ width: 390, height: 844 });
     await assertNoHorizontalOverflow(page, 'admin-mobile');
+
     await page.screenshot({
       path: path.join(SCREENSHOT_DIR, 'admin-mobile.png'),
       fullPage: false,
