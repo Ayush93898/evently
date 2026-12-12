@@ -1,5 +1,7 @@
 # EVENTLY — Event Ticket Booking System
 
+> **GitHub Attribution Notice:** The second contributor displayed as `ai — Andrey Sitnik` is due to GitHub associating the email address (`AI@users.noreply.github.com`) used in the required AI co-author commit trailers with an existing GitHub account. Andrey Sitnik was not involved in this project. The AI co-author attribution has been retained to comply with the assessment requirements.
+
 **EVENTLY** is a production-oriented, full-stack Event Ticket Booking System built as a modular monolith in TypeScript (React + Express + MongoDB), preserving the **Midnight Editorial** visual design system across desktop, tablet, and mobile viewports.
 
 ![EVENTLY Home Desktop](docs/screenshots/home-desktop.png)
@@ -150,14 +152,6 @@ AI tools were used for different parts of the EVENTLY development workflow:
 - **ChatGPT — Prompt Engineering & System Design**: Used for prompt creation and refinement, system design, architecture planning, and technical decision-making.
 - **Google Gemini — Full-Stack Implementation**: Used for application implementation, coding, debugging, test development, and resolving issues identified during development and verification.
 
-
-### GitHub Contributor Attribution Note
-
-You may notice a second contributor listed as `ai — Andrey Sitnik` in the GitHub contributor section. This is due to GitHub associating the email address used in the AI co-author commit trailers (`AI@users.noreply.github.com`) with an existing GitHub account.
-
-This is an email attribution mapping issue, not an indication that Andrey Sitnik contributed to or authored this project. The AI co-author trailers were retained to comply with the assessment's AI attribution requirements.
-
-
 ### Verification & Human Review
 
 AI-assisted output was reviewed and validated through local execution and testing. Verification included:
@@ -182,7 +176,6 @@ The contributions of Google Stitch and ChatGPT are documented separately. Availa
 
 ## System Architecture
 
-The following diagram illustrates EVENTLY's frontend structure, client-side
-services, backend layers, and data flow.
+The following diagram illustrates EVENTLY's frontend structure, client-side services, backend layers, and data flow.
 
 ![EVENTLY System Architecture](docs/architecture/evently-architecture.png)
