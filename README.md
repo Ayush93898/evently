@@ -171,3 +171,10 @@ AI-assisted implementation commits include the assessment-required Git trailer:
 `Co-authored-by: Gemini <AI@users.noreply.github.com>`
 
 The contributions of Google Stitch and ChatGPT are documented separately. Available conversation references and the original UI-generation prompt are maintained in the [`prompts/`](prompts/) directory.
+
+## System Architecture
+
+The following diagram illustrates EVENTLY's frontend structure, client-side
+services, backend layers, and data flow.
+
+![EVENTLY System Architecture](docs/architecture/evently-architecture.png)
