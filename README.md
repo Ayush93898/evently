@@ -150,6 +150,14 @@ AI tools were used for different parts of the EVENTLY development workflow:
 - **ChatGPT — Prompt Engineering & System Design**: Used for prompt creation and refinement, system design, architecture planning, and technical decision-making.
 - **Google Gemini — Full-Stack Implementation**: Used for application implementation, coding, debugging, test development, and resolving issues identified during development and verification.
 
+
+### GitHub Contributor Attribution Note
+
+You may notice a second contributor listed as `ai — Andrey Sitnik` in the GitHub contributor section. This is due to GitHub associating the email address used in the AI co-author commit trailers (`AI@users.noreply.github.com`) with an existing GitHub account.
+
+This is an email attribution mapping issue, not an indication that Andrey Sitnik contributed to or authored this project. The AI co-author trailers were retained to comply with the assessment's AI attribution requirements.
+
+
 ### Verification & Human Review
 
 AI-assisted output was reviewed and validated through local execution and testing. Verification included:
